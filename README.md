@@ -66,7 +66,7 @@ Der Integrationstest erzeugt einen temporären Synapse mit lokaler Registrierung
 ## Abnahmestand
 
 - Lokal geprüft wurden fünf Regelmodule, private Ansichten, Synapse-OpenID, Browser-Bestätigung, Widget-Handshake mit Testhost, zwei getrennte Browser mit 390 und 980 Pixel Breite, Neuladen, Sieg und Rückkehr zur Lobby bei Vier in einer Reihe.
-- Noch offen sind reale Sable-v2- und Element-Web/Desktop-Tests, Tuwunel mit matrix.org im selben Raum, bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
+- Noch offen sind reale Sable-v2- und Element-Web/Desktop-Tests, bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
 - VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
 
 Siehe [Betrieb und Sicherheit](SECURITY.md), [Herkunft](NOTICE) und [Lizenz](LICENSE).
@@ -89,3 +89,17 @@ unset pw
 ```
 
 Der Test erzeugt ein temporäres Gerät und einen privaten, nicht föderierten Raum. Das Testkonto übernimmt für diesen Durchlauf auch die Bot-Rolle. Geprüft werden die OpenID-Verifikation, Mitgliedschaft, Erstellung eines Wilde-Acht-Tisches, Übergabe an eine zweite Sitzung, Tischauflösung und optional die LiveKit-Tokenausgabe. Der Test verlässt und vergisst den Raum und meldet das Gerät ab. Er sendet keine Raumnachrichten. Ein Einzelkonto kann keine Mehrspielerpartie starten. Die Tokenausgabe allein belegt noch keine Medienübertragung.
+
+### Föderationstest
+
+Mit Tuwunel 2.1.1 und einem zweiten Konto auf matrix.org erfolgreich über die Gateway-API getestet. Beide Konten traten einem privaten föderierten Raum bei, authentifizierten sich mit getrennten OpenID-Nachweisen und erhielten eigene, disjunkte Kartenhände bei Wilde Acht. Bei Vier in einer Reihe spielten beide Sitze abwechselnd sieben Züge und bestätigten denselben Sieger. Der Gateway lief lokal. Dieser Test prüft weder die Oberfläche noch einen parallelen Call.
+
+Für die Wiederholung zusätzlich zu den Einstellungen des Einzeltests ein dediziertes matrix.org-Testkonto angeben. Der zweite Zugang wird ausschließlich beim offiziellen Client-Endpunkt von matrix.org verwendet. Das Skript verlässt und vergisst auf beiden Seiten den neu erstellten Raum. Das Gerät des zweiten Kontos bleibt angemeldet. Den zugehörigen Testtoken danach widerrufen.
+
+```bash
+export MATRIX_TEST_PEER='@test:matrix.org'
+read -rs -p 'Testpasswort: ' pw
+read -rs -p 'matrix.org Testtoken: ' peer
+printf '%s\n%s\n' "$pw" "$peer" | node live.cjs
+unset pw peer MATRIX_TEST_PEER
+```

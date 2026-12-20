@@ -14,7 +14,14 @@ async function main() {
   if (!user?.startsWith("@") || !base)
     throw Error("Set MATRIX_TEST_USER and MATRIX_TEST_HS");
   const input = createInterface({ input: process.stdin, terminal: false });
-  const [password] = await once(input, "line");
+  const peer = process.env.MATRIX_TEST_PEER;
+  if (peer && !/^@[^:]+:matrix\.org$/.test(peer))
+    throw Error("Expected a matrix.org test user");
+  const lines = input[Symbol.asyncIterator]();
+  const password = (await lines.next()).value;
+  const peerToken = peer ? (await lines.next()).value : null;
+  if (!password || (peer && !peerToken))
+    throw Error("Missing test credentials");
   input.close();
   let token, server, room;
   async function request(label, url, body, headers = {}) {
@@ -44,7 +51,20 @@ async function main() {
       body,
       token ? { Authorization: "Bearer " + token } : {},
     );
+  const remote = (label, path, body) =>
+    request(
+      label,
+      "https://matrix-client.matrix.org/_matrix/client/v3/" + path,
+      body,
+      { Authorization: "Bearer " + peerToken },
+    );
+  let invited = false;
   try {
+    if (
+      peer &&
+      (await remote("Peer identity", "account/whoami")).user_id !== peer
+    )
+      throw Error("Wrong matrix.org user");
     const login = await mx("Login", "login", {
       type: "m.login.password",
       identifier: { type: "m.id.user", user },
@@ -57,10 +77,33 @@ async function main() {
       await mx("Private test room", "createRoom", {
         preset: "private_chat",
         visibility: "private",
-        creation_content: { "m.federate": false },
+        creation_content: { "m.federate": !!peer },
       })
     ).room_id;
     if (!room) throw Error("No room ID");
+    if (peer) {
+      const encoded = encodeURIComponent(room);
+      await mx("Invite test peer", "rooms/" + encoded + "/invite", {
+        user_id: peer,
+      });
+      invited = true;
+      await remote(
+        "Federated join",
+        "join/" +
+          encoded +
+          "?via=" +
+          encodeURIComponent(user.split(":").slice(1).join(":")),
+        {},
+      );
+      for (let n = 0; n < 12; n++) {
+        const members = await mx(
+          "Federated membership",
+          "rooms/" + encoded + "/joined_members",
+        );
+        if (members.joined[peer]) break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
     const openid = () =>
       mx(
         "OpenID",
@@ -72,7 +115,12 @@ async function main() {
       BOT_TOKEN: token,
       ORIGIN: origin,
       HOMESERVER: base,
-      ISSUERS: JSON.stringify({ [user.slice(user.indexOf(":") + 1)]: issuer }),
+      ISSUERS: JSON.stringify({
+        [user.slice(user.indexOf(":") + 1)]: issuer,
+        ...(peer
+          ? { "matrix.org": "https://matrix-federation.matrix.org" }
+          : {}),
+      }),
       FRAMES: "https://client.test",
       ROOMS: room,
       DB: ":memory:",
@@ -97,7 +145,54 @@ async function main() {
     const status = await api("status", {});
     if (status.table?.id !== table.id || status.user !== user)
       throw Error("Unexpected lobby");
-    await api("close", { id: table.id, revision: table.revision });
+    if (peer) {
+      const host = session;
+      const peerProof = await remote(
+        "Peer OpenID",
+        "user/" + encodeURIComponent(peer) + "/openid/request_token",
+        {},
+      );
+      const guest = (
+        await api("openid", {
+          room,
+          user: peer,
+          access_token: peerProof.access_token,
+        })
+      ).token;
+      const advance = async (key, action, t, options = {}) => {
+        session = key;
+        return (
+          await api(action, { id: t.id, revision: t.revision, ...options })
+        ).table;
+      };
+      let t = await advance(guest, "join", table);
+      t = await advance(host, "start", t);
+      session = guest;
+      const other = (await api("status", {})).table;
+      if (
+        !other.state.hand.length ||
+        !t.state.hand.length ||
+        other.state.hand.some((c) => t.state.hand.some((d) => d.id === c.id)) ||
+        [t, other].some((x) => x.state.deck || x.state.hands || x.state.game)
+      )
+        throw Error("Private view check failed");
+      console.log("Separate private hands OK");
+      await advance(host, "close", t);
+      t = (await api("create", { game: "connect4" })).table;
+      t = await advance(guest, "join", t);
+      t = await advance(host, "start", t);
+      for (let n = 0; n < 7; n++)
+        t = await advance(n % 2 ? guest : host, "move", t, { col: n % 2 });
+      session = guest;
+      if (
+        t.state.winner !== 0 ||
+        (await api("status", {})).table.state.winner !== 0
+      )
+        throw Error("Federated result differs");
+      console.log("Federated win confirmed on both seats");
+      await api("logout", {});
+      await advance(host, "close", t);
+    } else await api("close", { id: table.id, revision: table.revision });
     await api("logout", {});
     if (rtc) {
       const proof = await openid();
@@ -112,6 +207,16 @@ async function main() {
     }
   } finally {
     server?.close();
+    if (invited)
+      for (const action of ["leave", "forget"])
+        await remote(
+          "Peer " + action,
+          "rooms/" + encodeURIComponent(room) + "/" + action,
+          {},
+        ).catch((e) => {
+          console.error(e.message);
+          process.exitCode = 1;
+        });
     if (room)
       for (const action of ["leave", "forget"])
         await mx(
