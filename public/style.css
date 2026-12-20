@@ -133,3 +133,17 @@ code {
   user-select: all;
   color: #8ef3d0;
 }
+button.card {
+  font-size: 1.35rem;
+  min-width: 52px;
+}
+button.card:disabled {
+  opacity: 0.52;
+}
+button.card:not(:disabled) {
+  box-shadow: 0 0 0 2px #83ebc7;
+}
+.hearts,
+.diamonds {
+  color: #ab2144;
+}

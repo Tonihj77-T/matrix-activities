@@ -8,12 +8,29 @@ for (const { id: game } of catalog)
       t = act(t, u, { id: t.id, revision: t.revision, action, ...b });
     }
     doIt("b", "join");
-    if (game === "oldmaid") doIt("c", "join");
+    if (game === "oldmaid" || game === "eights") doIt("c", "join");
     a.throws(() => doIt("b", "start"));
     doIt("a", "start");
     a.equal(view(t, "x").state, undefined);
     a.throws(() => doIt("x", "move", { col: 2 }));
     const play = (m) => doIt(t.players[t.state.currentPlayer], "move", m);
+    if (game === "eights") {
+      for (let n = 0; n < 1000 && t.state.winner === null; n++) {
+        const s = view(t, t.players[t.state.currentPlayer]).state;
+        a.equal(s.deck, undefined);
+        a.equal(s.game, undefined);
+        const opt = s.legalActions.playOptions[0];
+        const suit = s.legalActions.initialSuitChoices[0];
+        play(
+          suit
+            ? { suit }
+            : opt
+              ? { cardId: opt.cardId, suit: opt.calledSuits[0] }
+              : { draw: true },
+        );
+      }
+      a.notEqual(t.state.winner, null);
+    }
     if (game === "connect4") {
       for (const col of [0, 1, 0, 1, 0, 1, 0]) play({ col });
       a.equal(t.state.winner, 0);

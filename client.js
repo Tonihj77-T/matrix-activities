@@ -22,6 +22,7 @@ let token = sessionStorage.getItem(store),
   busy = false,
   last = "";
 const names = {
+  eights: T("Wilde Acht", "Crazy Eights"),
   connect4: T("Vier in einer Reihe", "Four in a row"),
   reversi: "Reversi",
   chess: T("Schach", "Chess"),
@@ -208,7 +209,7 @@ function draw() {
         (max === 2 ? "2" : "2–" + max) +
           T(" Personen", " players") +
           " · " +
-          (id === "oldmaid"
+          (id === "oldmaid" || id === "eights"
             ? T("Private Karten", "Private cards")
             : T("Brettspiel", "Board game")),
         b,
@@ -265,7 +266,55 @@ function draw() {
             ? T("Du bist dran", "Your turn")
             : T("Am Zug – ", "Turn – ") + t.players[s.currentPlayer],
       );
-      if (t.game === "oldmaid") {
+      if (t.game === "eights") {
+        const suits = { clubs: "♣", spades: "♠", hearts: "♥", diamonds: "♦" };
+        const face = (c) =>
+          (({ 1: "A", 11: "J", 12: "Q", 13: "K" })[c.rank] || c.rank) +
+          suits[c.suit];
+        el(
+          "p",
+          T(
+            "Lege dieselbe Farbe oder denselben Wert. Mit einer Acht wählst du die Farbe. Die letzte Karte wird automatisch angesagt.",
+            "Match suit or rank. Eights change the suit. Last card is called automatically.",
+          ),
+        );
+        el(
+          "h3",
+          T("Ablage ", "Top ") +
+            face(s.discardTop) +
+            " · " +
+            T("Farbe ", "Suit ") +
+            (suits[s.currentSuit] || "?") +
+            " · " +
+            T("Stapel ", "Stock ") +
+            s.stockCount,
+        );
+        const hand = el("div", ""),
+          pick = el("div", "");
+        function choose(list, cardId) {
+          pick.replaceChildren();
+          el("p", T("Farbe wählen", "Choose suit"), pick);
+          for (const suit of list)
+            btn(suits[suit], () => sync("move", { cardId, suit }), pick);
+        }
+        for (const c of s.hand) {
+          const opt = s.legalActions.playOptions.find((m) => m.cardId === c.id);
+          const b = btn(
+            face(c),
+            () =>
+              opt.calledSuits.length
+                ? choose(opt.calledSuits, c.id)
+                : sync("move", { cardId: c.id }),
+            hand,
+            "card " + c.suit,
+          );
+          b.disabled = !turn || !opt;
+        }
+        if (turn && s.legalActions.initialSuitChoices.length)
+          choose(s.legalActions.initialSuitChoices);
+        if (turn && s.legalActions.canDraw)
+          btn(T("Ziehen", "Draw card"), () => sync("move", { draw: true }));
+      } else if (t.game === "oldmaid") {
         el(
           "p",
           T(

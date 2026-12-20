@@ -4,6 +4,7 @@ const games = new Map(
     require("./vendor/" + id),
   ]),
 );
+games.set("eights", require("./eights"));
 const catalog = Array.from(games, ([id, g]) => ({ id, max: g.maxPlayers }));
 function check(ok, status = 400) {
   if (!ok) throw Object.assign(new Error("Rejected"), { status });
@@ -54,7 +55,17 @@ function act(t, u, b, moderator = false) {
       if (t.game === "oldmaid") check(Number.isInteger(cardIndex));
       check(
         g.handleMove(
-          { row, col, from, to: { row, col }, promote, cardIndex },
+          {
+            cardId: b.cardId,
+            suit: b.suit,
+            draw: b.draw,
+            row,
+            col,
+            from,
+            to: { row, col },
+            promote,
+            cardIndex,
+          },
           t.state,
           i,
         ) === null,
