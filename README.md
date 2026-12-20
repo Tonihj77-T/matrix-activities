@@ -70,3 +70,7 @@ Der Integrationstest erzeugt einen temporären Synapse mit lokaler Registrierung
 - VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
 
 Siehe [Betrieb und Sicherheit](SECURITY.md), [Herkunft](NOTICE) und [Lizenz](LICENSE).
+
+### Lokaler Lasttest
+
+Nach `npm run build` startet `node load.cjs` einen temporären Gateway auf Loopback. 40 gleichzeitige Clients in zehn Räumen rufen insgesamt 2.000 private Spielansichten ab. Der Test prüft Raumzuordnung, Benutzer und Ausschluss des Kartenstapels. Er meldet Gesamtdauer, 95. Perzentil der Antwortzeit und Anzahl der Mitgliedschaftsabfragen. Die Matrix-Antworten sind simuliert, SQLite läuft im Speicher. Für eine Kapazitätsplanung zusätzlich im Zielnetz mit realem Homeserver und persistentem Volume messen.
