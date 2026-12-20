@@ -1,0 +1,135 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: auto;
+  max-width: 760px;
+  padding: clamp(10px, 4vw, 36px);
+  background: #101820;
+  color: #f5f8ff;
+  font: 16px/1.5 system-ui;
+  overflow-wrap: anywhere;
+}
+header,
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+header {
+  color: #7fe4cb;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid #334455;
+  padding-bottom: 14px;
+}
+button,
+input,
+a {
+  font: inherit;
+  border: 1px solid #425561;
+  background: #21323f;
+  color: inherit;
+  padding: 10px 14px;
+  border-radius: 10px;
+  margin: 4px 0;
+  cursor: pointer;
+}
+input {
+  display: block;
+  width: 100%;
+  margin-bottom: 16px;
+  background: #15222c;
+  cursor: text;
+}
+button:hover,
+a:hover {
+  border-color: white;
+}
+button:disabled {
+  cursor: default;
+}
+button.primary,
+.selected {
+  background: #83ebc7 !important;
+  color: #102b25;
+  font-weight: 650;
+}
+h1 {
+  font-size: clamp(1.45rem, 6vw, 2.1rem);
+  line-height: 1.15;
+}
+p,
+small {
+  color: #b4cad8;
+}
+aside {
+  color: #ffbc9b;
+  margin-top: 12px;
+}
+section {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 10px;
+}
+section button {
+  text-align: left;
+  padding: 22px;
+  font-size: 1.2rem;
+  background: linear-gradient(130deg, #243d4a, #1a2934);
+}
+small {
+  display: block;
+  font-size: 0.88rem;
+  margin-top: 6px;
+}
+.board {
+  display: grid;
+  max-width: 480px;
+  margin: 16px auto;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+}
+.connect4 {
+  grid-template-columns: repeat(7, 1fr);
+}
+.board button {
+  aspect-ratio: 1;
+  padding: 0;
+  margin: 0;
+  border-radius: 4px;
+  background: #344a59;
+  font: clamp(16px, 7vw, 38px)/1 serif;
+}
+.board .dark {
+  background: #22313e;
+}
+.board .legal {
+  box-shadow: inset 0 0 0 2px #80f3bd;
+}
+.p0 {
+  color: #fff;
+}
+.p1 {
+  color: #ffad6e;
+}
+.card {
+  display: inline-block;
+  background: #faf4e5;
+  color: #142c39;
+  font-weight: bold;
+  padding: 10px 6px;
+  border-radius: 6px;
+  margin: 3px;
+}
+.red {
+  color: #b12341;
+}
+a {
+  display: inline-block;
+}
+code {
+  user-select: all;
+  color: #8ef3d0;
+}

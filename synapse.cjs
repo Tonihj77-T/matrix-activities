@@ -1,0 +1,133 @@
+const gateway = require("./server"),
+  { chromium } = require("playwright-core"),
+  assert = require("node:assert/strict");
+const local = "http://127.0.0.1:18008",
+  origin = "https://activities.test";
+async function mx(path, body, account, method = "POST") {
+  const r = await fetch(local + "/_matrix/client/v3/" + path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(account ? { Authorization: "Bearer " + account.access_token } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw Error(path + " " + (await r.text()));
+  return r.json();
+}
+async function main() {
+  const register = () =>
+    mx("register", {
+      auth: { type: "m.login.dummy" },
+      username: "u" + crypto.randomUUID().slice(0, 8),
+      password: crypto.randomUUID(),
+    });
+  const [a, b, bot] = await Promise.all([register(), register(), register()]);
+  const { room_id: room } = await mx(
+    "createRoom",
+    { invite: [b.user_id, bot.user_id] },
+    a,
+  );
+  for (const u of [b, bot]) await mx("join/" + encodeURIComponent(room), {}, u);
+  const server = gateway(
+    {
+      BOT_ID: bot.user_id,
+      BOT_TOKEN: bot.access_token,
+      ORIGIN: origin,
+      HOMESERVER: "https://test.local",
+      ISSUERS: '{"test.local":"https://test.local"}',
+      FRAMES: "https://host.test",
+      ROOMS: room,
+      DB: ":memory:",
+    },
+    (url, o) => fetch(url.replace("https://test.local", local), o),
+  );
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  let browser;
+  try {
+    const base = "http://127.0.0.1:" + server.address().port;
+    const proof = await mx(
+      "user/" + encodeURIComponent(a.user_id) + "/openid/request_token",
+      {},
+      a,
+    );
+    const res = await fetch(base + "/api/v1/openid", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ ...proof, room, user: a.user_id }),
+    });
+    assert.equal(res.status, 200, "Synapse OpenID");
+    browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
+      args: ["--no-sandbox"],
+    });
+    async function signIn(u, width) {
+      const p = await browser.newPage({ viewport: { width, height: 800 } });
+      p.setDefaultTimeout(9000);
+      p.on("pageerror", (e) => console.error(e.message));
+      await p.route(origin + "/**", async (route) => {
+        const r = route.request();
+        const resp = await fetch(r.url().replace(origin, base), {
+          method: r.method(),
+          headers: r.headers(),
+          body: r.postData(),
+        });
+        if (!resp.ok) console.error(r.url(), resp.status);
+        await route.fulfill({
+          status: resp.status,
+          headers: Object.fromEntries(resp.headers),
+          body: Buffer.from(await resp.arrayBuffer()),
+        });
+      });
+      await p.goto(
+        origin +
+          "/?roomId=" +
+          encodeURIComponent(room) +
+          "&userId=" +
+          encodeURIComponent(u.user_id),
+      );
+      await p.getByText("Bestätigungscode anfordern").click();
+      await mx(
+        "rooms/" +
+          encodeURIComponent(room) +
+          "/send/m.room.message/" +
+          crypto.randomUUID(),
+        { msgtype: "m.text", body: await p.locator("code").innerText() },
+        u,
+        "PUT",
+      );
+      await p.getByText("Gesendet, anmelden").click();
+      await p.getByText("Spiel auswählen").waitFor();
+      return p;
+    }
+    const [one, two] = await Promise.all([signIn(a, 390), signIn(b, 980)]);
+    await one.getByText("Vier in einer Reihe").click();
+    await two.getByText("Beitreten").click();
+    await one.getByText("Starten").click();
+    for (let n = 0; n < 7; n++) {
+      const p = n % 2 ? two : one;
+      await p.getByText("Du bist dran").waitFor();
+      await p
+        .locator(".board button")
+        .nth(n % 2)
+        .click();
+      if (n === 2) {
+        await p.getByText(/Am Zug/).waitFor();
+        await p.reload();
+      }
+    }
+    await two.getByText("Gewonnen hat " + a.user_id).waitFor();
+    await one.getByText("Tisch schließen").click();
+    await two.getByText("Spiel auswählen").waitFor();
+    console.log(
+      "Synapse OpenID, two Chromium sessions, reconnect and win passed",
+    );
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+}
+main().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});
