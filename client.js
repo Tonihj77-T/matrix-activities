@@ -5,16 +5,38 @@ const $ = (s) => document.querySelector(s),
 const params = new URLSearchParams(location.search),
   room = params.get("roomId") || "",
   user = params.get("userId") || "";
-let de = localStorage.getItem("lang") !== "en",
+function storage(key) {
+  try {
+    const value = window[key];
+    value.setItem("activity-probe", "1");
+    value.removeItem("activity-probe");
+    return value;
+  } catch {
+    const values = new Map();
+    return {
+      getItem: (k) => values.get(k),
+      setItem: (k, v) => values.set(k, v),
+      removeItem: (k) => values.delete(k),
+      memory: true,
+    };
+  }
+}
+const prefs = storage("localStorage"),
+  sessions = storage("sessionStorage");
+let de = (params.get("lang") || prefs.getItem("lang")) !== "en",
   T = (a, b) => (de ? a : b);
 $("#lang").textContent = de ? "EN" : "DE";
 document.documentElement.lang = de ? "de" : "en";
 $("#lang").onclick = () => {
-  localStorage.setItem("lang", de ? "en" : "de");
-  location.reload();
+  prefs.setItem("lang", de ? "en" : "de");
+  if (prefs.memory || params.has("lang")) {
+    const url = new URL(location.href);
+    url.searchParams.set("lang", de ? "en" : "de");
+    location.replace(url);
+  } else location.reload();
 };
 const store = "session" + JSON.stringify([room, user]);
-let token = sessionStorage.getItem(store),
+let token = sessions.getItem(store),
   widget,
   ready = false,
   current,
@@ -95,14 +117,14 @@ async function api(action, data = {}) {
 }
 function reset() {
   token = null;
-  sessionStorage.removeItem(store);
+  sessions.removeItem(store);
   current = null;
   last = "";
   login();
 }
 async function enter(data) {
   token = data.token;
-  sessionStorage.setItem(store, token);
+  sessions.setItem(store, token);
   await sync();
 }
 function login() {

@@ -61,7 +61,7 @@ async function main() {
       executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
       args: ["--no-sandbox"],
     });
-    async function signIn(u, width) {
+    async function signIn(u, width, widget = false) {
       const p = await browser.newPage({ viewport: { width, height: 800 } });
       p.setDefaultTimeout(9000);
       p.on("pageerror", (e) => console.error(e.message));
@@ -79,6 +79,45 @@ async function main() {
           body: Buffer.from(await resp.arrayBuffer()),
         });
       });
+      if (widget) {
+        const credentials = await mx(
+          "user/" + encodeURIComponent(u.user_id) + "/openid/request_token",
+          {},
+          u,
+        );
+        const url =
+          origin +
+          "/widget?" +
+          new URLSearchParams({
+            widgetId: "test",
+            roomId: room,
+            userId: u.user_id,
+          });
+        await p.route("https://host.test/", (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: `<script>
+window.onmessage=({data,source,origin})=>{
+if(origin!=="https://activities.test"||data.api!=="fromWidget")return
+const response=data.action==="get_openid"?{state:"allowed",...${JSON.stringify(credentials)}}:{supported_versions:[]}
+source.postMessage({...data,response},origin)
+if(data.action==="supported_api_versions"&&!window.started){
+window.started=true
+source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetId:"test",data:{}},origin)
+}
+}
+</script><iframe src="${url}"></iframe>`,
+          }),
+        );
+        await p.goto("https://host.test/");
+        const frame = p.frameLocator("iframe");
+        await frame.getByText("Mit Matrix anmelden").click();
+        await frame.getByText("Spiel auswählen").waitFor();
+        await frame.getByText("Im Browser fortsetzen").click();
+        await frame.getByText(/Jetzt öffnen/).waitFor();
+        await p.close();
+        return;
+      }
       await p.goto(
         origin +
           "/?roomId=" +
@@ -100,6 +139,8 @@ async function main() {
       await p.getByText("Spiel auswählen").waitFor();
       return p;
     }
+    await signIn(a, 700, true);
+    console.log("Cross-origin Widget API passed");
     const [one, two] = await Promise.all([signIn(a, 390), signIn(b, 980)]);
     await one.getByText("Vier in einer Reihe").click();
     await two.getByText("Beitreten").click();
