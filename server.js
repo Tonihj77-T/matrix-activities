@@ -53,9 +53,9 @@ function gateway(env, request = fetch) {
   const roomUrl = (r) =>
     HOMESERVER + "/_matrix/client/v3/rooms/" + encodeURIComponent(r);
   const roomCache = new Map();
-  async function members(room) {
+  async function members(room, fresh = false) {
     let c = roomCache.get(room);
-    if (!c || Date.now() - c.time > 4000) {
+    if (fresh || !c || Date.now() - c.time > 4000) {
       c = {
         time: Date.now(),
         data: get(roomUrl(room) + "/members?membership=join").then(
@@ -149,8 +149,16 @@ function gateway(env, request = fetch) {
       return login({ user, room, join });
     }
     if (action === "redeem") {
-      const data = lookup("handoff", b.code, true);
-      check((await members(data.room)).get(data.user) === data.join, 403);
+      const { source, ...data } = lookup("handoff", b.code, true);
+      check((await members(data.room, true)).get(data.user) === data.join, 403);
+      check(
+        db
+          .prepare(
+            "SELECT 1 FROM keys WHERE k=? AND kind='session' AND expiry>?",
+          )
+          .get(source, Date.now()),
+        401,
+      );
       return login(data);
     }
     const data = lookup("session", key),
@@ -164,9 +172,11 @@ function gateway(env, request = fetch) {
       const p = await get(roomUrl(room) + "/state/m.room.power_levels");
       moderator = (p.users?.[user] ?? p.users_default ?? 0) >= (p.kick ?? 50);
     }
-    const m = await members(room);
+    const m = await members(room, action !== "status");
+    lookup("session", key);
     check(m.get(user) === join, 403);
-    if (action === "handoff") return { code: issue("handoff", data, 60) };
+    if (action === "handoff")
+      return { code: issue("handoff", { ...data, source: hash(key) }, 60) };
     const row = db
       .prepare("SELECT data FROM rooms WHERE room=? AND expiry>?")
       .get(room, Date.now());

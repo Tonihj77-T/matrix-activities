@@ -9,7 +9,7 @@ Referenzstände für weitere Prüfung (keine Freigabe oder eingebundene Abhängi
 
 ## Betrieb und Datenschutz
 
-Der Homeserver des Bots liefert die Mitgliedschaft. Die Antwort wird pro Raum vier Sekunden zwischengespeichert. Dazu kommen mögliche Verzögerungen der Föderation. Bei veränderter Join-Event-ID (auch nach Profiländerungen) muss sich der Benutzer neu anmelden. Der nächste berechtigte Zugriff beendet einen Tisch mit veralteter Sitzbindung. Bei Homeserver-Fehlern werden keine neuen Züge zugelassen. Bereits im Browser gesehene Informationen können nicht zurückgerufen werden.
+Der Homeserver des Bots liefert die Mitgliedschaft. Für Statusabfragen wird die Antwort pro Raum vier Sekunden zwischengespeichert. Spielaktionen und die Code-Einlösung prüfen die Mitgliedschaft erneut. Abmelden sperrt auch offene Übergabecodes der Sitzung. Dazu kommen mögliche Verzögerungen der Föderation. Bei veränderter Join-Event-ID (auch nach Profiländerungen) muss sich der Benutzer neu anmelden. Der nächste berechtigte Zugriff beendet einen Tisch mit veralteter Sitzbindung. Bei Homeserver-Fehlern werden keine neuen Züge zugelassen. Bereits im Browser gesehene Informationen können nicht zurückgerufen werden.
 
 Der Bot prüft Anmeldebefehle nur auf ausdrückliche Bestätigung. Er ruft dazu bis zu zehn Nachrichten des angegebenen Senders ab. Keine Nachrichtentexte werden protokolliert. Der Betreiber und der Homeserver sind Vertrauensstellen. Die Spielzüge sind über TLS geschützt, nicht Ende-zu-Ende verschlüsselt. Private Karten liegen im Klartext im Serverzustand. Volume und Backups verschlüsseln und nur Administratoren zugänglich machen.
 

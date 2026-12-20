@@ -79,7 +79,11 @@ test("Matrix authentication, room access, handoff and concurrent seats", async (
   const B = (await post("confirm", challenge)).token;
   await post("confirm", challenge, "", 401);
   const code = await post("handoff", {}, A);
-  await post("redeem", code);
+  const browser = await post("redeem", code);
+  const pending = await post("handoff", {}, browser.token);
+  await post("logout", {}, browser.token);
+  await post("redeem", pending, "", 401);
+  await post("status", {}, browser.token, 401);
   await post("redeem", code, "", 401);
   let { table } = await post("create", { game: "connect4" }, A);
   table = (await post("join", table, B)).table;
@@ -88,7 +92,12 @@ test("Matrix authentication, room access, handoff and concurrent seats", async (
   await post("move", { ...table, col: 0 }, A);
   await post("move", { ...table, col: 1 }, A, 409);
   users = [alice, bot];
-  await new Promise((r) => setTimeout(r, 4100));
+  await post(
+    "move",
+    { ...table, col: 1, revision: table.revision + 1 },
+    B,
+    403,
+  );
   await post("status", {}, B, 403);
   a.equal((await post("status", {}, A)).table, null);
 });
