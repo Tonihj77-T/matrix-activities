@@ -1,0 +1,1 @@
+{"name":"matrix-activities","version":"0.1.0","private":true,"license":"Apache-2.0","scripts":{"start":"node server.js","test":"node --test","build":"esbuild client.js --bundle --outfile=public/app.js"},"dependencies":{"esbuild":"0.28.2","matrix-widget-api":"1.20.0","prettier":"3.10.3"}}

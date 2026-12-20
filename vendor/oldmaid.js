@@ -1,3 +1,4 @@
+// Modified by Matrix Activities: textual Joker and cryptographic shuffle.
 // games/oldmaid.js
 // 抽鬼牌 (Old Maid) — Draw a specific card from opponent, discard pairs, don't end with the joker!
 
@@ -15,13 +16,13 @@ function createDeck() {
       deck.push({ rank: r, suit: s, id: r + s });
     }
   }
-  deck.push({ rank: '👻', suit: '', id: 'J1' });
+  deck.push({ rank: 'Joker', suit: '', id: 'J1' });
   return deck;
 }
 
 function shuffle(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = require("node:crypto").randomInt(i + 1);
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
 }
@@ -30,7 +31,7 @@ function findPair(hand) {
   const byRank = {};
   for (let i = 0; i < hand.length; i++) {
     const card = hand[i];
-    if (card.rank === '👻') continue;
+    if (card.rank === 'Joker') continue;
     if (byRank[card.rank] !== undefined) return [byRank[card.rank], i];
     byRank[card.rank] = i;
   }

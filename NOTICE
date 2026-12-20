@@ -1,5 +1,5 @@
 Matrix Activities • Apache-2.0
-vendor/ contains unmodified rule modules and helpers from
+vendor/ contains selected rule modules and helpers from
 https://github.com/absswds/gamenest/tree/8f3fa73cf803fcaeedd24434c89c3929f0040be5/games
 Apache-2.0, including chess.js BSD-2-Clause (terms in vendor/vendor/chessjs.js).
 vendor/NOTICE is upstream's full notice. No upstream media, matter-js or OpenCC bundled.

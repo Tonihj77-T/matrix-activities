@@ -1,0 +1,50 @@
+const test = require("node:test"),
+  a = require("node:assert/strict"),
+  { act, view, catalog } = require("./games");
+for (const { id: game } of catalog)
+  test(game, () => {
+    let t = act(null, "a", { action: "create", game });
+    function doIt(u, action, b = {}) {
+      t = act(t, u, { id: t.id, revision: t.revision, action, ...b });
+    }
+    doIt("b", "join");
+    if (game === "oldmaid") doIt("c", "join");
+    a.throws(() => doIt("b", "start"));
+    doIt("a", "start");
+    a.equal(view(t, "x").state, undefined);
+    a.throws(() => doIt("x", "move", { col: 2 }));
+    const play = (m) => doIt(t.players[t.state.currentPlayer], "move", m);
+    if (game === "connect4") {
+      for (const col of [0, 1, 0, 1, 0, 1, 0]) play({ col });
+      a.equal(t.state.winner, 0);
+    }
+    if (game === "chess") {
+      play({ from: { row: 6, col: 4 }, row: 4, col: 4 });
+      play({ from: { row: 1, col: 4 }, row: 3, col: 4 });
+      a.equal(t.state.board[3][4].type, "P");
+    }
+    if (game === "reversi") {
+      for (let i = 0; i < 60 && t.state.winner === null; i++)
+        play(view(t, t.players[t.state.currentPlayer]).state.legalMoves[0]);
+      a.notEqual(t.state.winner, null);
+    }
+    if (game === "oldmaid") {
+      for (let n = 0; n < 2000 && t.state.winner === null; n++) {
+        const s = view(t, "a").state;
+        a.deepEqual(s.hand, t.state.hands[0]);
+        a.equal(s.hands, undefined);
+        a.equal(s.lastDraw, undefined);
+        play({
+          cardIndex: require("node:crypto").randomInt(
+            t.state.hands[
+              require("./vendor/oldmaid").drawTarget(
+                t.state,
+                t.state.currentPlayer,
+              )
+            ].length,
+          ),
+        });
+      }
+      a.notEqual(t.state.loser, null);
+    }
+  });
