@@ -74,3 +74,18 @@ Siehe [Betrieb und Sicherheit](SECURITY.md), [Herkunft](NOTICE) und [Lizenz](LIC
 ### Lokaler Lasttest
 
 Nach `npm run build` startet `node load.cjs` einen temporären Gateway auf Loopback. 40 gleichzeitige Clients in zehn Räumen rufen insgesamt 2.000 private Spielansichten ab. Der Test prüft Raumzuordnung, Benutzer und Ausschluss des Kartenstapels. Er meldet Gesamtdauer, 95. Perzentil der Antwortzeit und Anzahl der Mitgliedschaftsabfragen. Die Matrix-Antworten sind simuliert, SQLite läuft im Speicher. Für eine Kapazitätsplanung zusätzlich im Zielnetz mit realem Homeserver und persistentem Volume messen.
+
+### Live-Test mit einem dedizierten Matrix-Konto
+
+Nach dem Build in Bash die tatsächlichen HTTPS-Origins verwenden. Der optionale Wert MATRIX_TEST_RTC bezeichnet den vertrauenswürdigen LiveKit-Autorisierungsdienst. Bei abweichendem Föderationsziel MATRIX_TEST_ISSUER explizit setzen. Die Origins vorab prüfen, da sie Anmeldedaten bzw. kurzlebige OpenID-Nachweise erhalten.
+
+```bash
+export MATRIX_TEST_USER='@test:example.org'
+export MATRIX_TEST_HS=https://matrix.example.org
+export MATRIX_TEST_RTC=https://rtc.example.org
+read -rs -p 'Testpasswort: ' pw
+printf '%s\n' "$pw" | node live.cjs
+unset pw
+```
+
+Der Test erzeugt ein temporäres Gerät und einen privaten, nicht föderierten Raum. Das Testkonto übernimmt für diesen Durchlauf auch die Bot-Rolle. Geprüft werden die OpenID-Verifikation, Mitgliedschaft, Erstellung eines Wilde-Acht-Tisches, Übergabe an eine zweite Sitzung, Tischauflösung und optional die LiveKit-Tokenausgabe. Der Test verlässt und vergisst den Raum und meldet das Gerät ab. Er sendet keine Raumnachrichten. Ein Einzelkonto kann keine Mehrspielerpartie starten. Die Tokenausgabe allein belegt noch keine Medienübertragung.
