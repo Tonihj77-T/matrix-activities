@@ -22,3 +22,17 @@ Vor dem Internetbetrieb eine zusätzliche Ratenbegrenzung pro Client am Reverse-
 Vor einem Update Image-ID und Git-Commit notieren, Dienst mit docker compose stop anhalten und das gesamte Volume einschließlich WAL und SHM sichern. Für eine Wiederherstellung in ein leeres Volume kopieren, Besitz UID 1000 prüfen, mit der passenden früheren Image-Version starten. Abgelaufene oder widerrufene Sitzungen aus Sicherungen können erneut gültig werden. Vor Wiederfreigabe die Tabellen keys und rooms im gestoppten Dienst leeren, wenn die Sicherung nicht vertrauenswürdig aktuell ist. Healthcheck, Anmeldung und Testpartie in einem getrennten Raum wiederholen. Keine parallelen Instanzen mit gemeinsamem Volume betreiben.
 
 Upstream-Wechsel nur nach Prüfung von NOTICE, Quellvergleich, npm audit, Tests und Sichtkontrolle der privaten Spielansichten. Das Image enthält /app/sbom.json für npm-Pakete. Die kopierten GameNest-Dateien sind separat in NOTICE dokumentiert.
+
+### Online-Sicherung für Spielstände
+
+Im laufenden Compose-Dienst erzeugt der folgende Befehl eine konsistente SQLite-Kopie im Volume. Der Zieldateiname muss neu sein.
+
+```sh
+docker compose exec -T activities node snapshot.js /data/activities.db /data/save.db
+umask 077
+docker compose cp activities:/data/save.db ./save.db
+```
+
+Die Kopie enthält aktive Tische einschließlich privater Karten und die Sperrliste benutzter OpenID-Tokens. Sitzungen, Anmeldeanfragen und Übergabecodes werden entfernt. Das Werkzeug prüft die Integrität und überschreibt keine vorhandene Datei. Die Kopie verschlüsselt außerhalb des Servers sichern und nicht mehr benötigte Kopien aus dem Volume entfernen.
+
+Zur Wiederherstellung den Dienst stoppen, die aktuelle Datenbank mit allen SQLite-Nebendateien separat sichern und ein leeres Volume vorbereiten. Darin mit Node 24 als UID 1000 `node snapshot.js /pfad/zur/save.db /data/activities.db` ausführen. Erst danach den Dienst starten. Die ursprüngliche Frist von zwei Stunden ab letzter Aktion bleibt erhalten. Alle Spieler müssen sich neu anmelden. Nach einem Restore kann der Stand der OpenID-Sperrliste veraltet sein. Vor Freigabe die maximale Tokenlaufzeit der konfigurierten Issuer abwarten.
