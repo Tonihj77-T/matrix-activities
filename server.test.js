@@ -101,3 +101,28 @@ test("Matrix authentication, room access, handoff and concurrent seats", async (
   await post("status", {}, B, 403);
   a.equal((await post("status", {}, A)).table, null);
 });
+test("Element Desktop is opt-in and limited to the exact frame origin", async (t) => {
+  for (const FRAMES of [
+    "vector://evil",
+    "vector://vector/path",
+    "vector:",
+    "http://host.test",
+    "*",
+  ])
+    a.throws(() => gateway({ ...env, FRAMES }));
+  a.throws(() => gateway({ ...env, HOMESERVER: "vector://vector" }));
+  a.throws(() => gateway({ ...env, ISSUERS: '{"local":"vector://vector"}' }));
+  const FRAMES = env.FRAMES + " vector://vector";
+  const server = gateway({ ...env, FRAMES });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const response = await fetch(
+    "http://127.0.0.1:" + server.address().port + "/widget",
+  );
+  a.equal(response.status, 200);
+  a.ok(
+    response.headers
+      .get("content-security-policy")
+      .endsWith("frame-ancestors " + FRAMES),
+  );
+});

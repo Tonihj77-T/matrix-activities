@@ -461,15 +461,17 @@ function draw() {
   );
 }
 if (window.parent !== window && params.get("widgetId")) {
-  widget = new WidgetApi(
-    params.get("widgetId"),
-    new URL(
-      location.ancestorOrigins?.[0] ||
-        document.referrer ||
-        params.get("parentUrl") ||
-        location.origin,
-    ).origin,
+  const host = new URL(
+    location.ancestorOrigins?.[0] ||
+      document.referrer ||
+      params.get("parentUrl") ||
+      location.origin,
   );
+  const parentOrigin =
+    host.protocol === "vector:" && host.host === "vector"
+      ? "vector://vector"
+      : host.origin;
+  widget = new WidgetApi(params.get("widgetId"), parentOrigin);
   widget.start();
 }
 if (location.hash) {

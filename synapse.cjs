@@ -33,7 +33,13 @@ async function main() {
   const sable = process.env.SABLE_DIR
     ? await require("./sable.cjs").serve(local)
     : null;
-  const real = !!(sable || process.env.ELEMENT_DIR);
+  let desktop;
+  if (process.env.QA_DESKTOP_PORT) {
+    const port = Number(process.env.QA_DESKTOP_PORT);
+    assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+    desktop = await chromium.connectOverCDP("http://127.0.0.1:" + port);
+  }
+  const real = !!(desktop || sable || process.env.ELEMENT_DIR);
   const server = gateway(
     {
       BOT_ID: bot.user_id,
@@ -41,7 +47,7 @@ async function main() {
       ORIGIN: origin,
       HOMESERVER: "https://test.local",
       ISSUERS: '{"test.local":"https://test.local"}',
-      FRAMES: sable?.host || "https://host.test",
+      FRAMES: desktop ? "vector://vector" : sable?.host || "https://host.test",
       ROOMS: room,
       DB: ":memory:",
     },
@@ -72,8 +78,28 @@ async function main() {
       ],
     });
     async function signIn(u, width, widget = false) {
-      const p = await browser.newPage({ viewport: { width, height: 800 } });
-      if (real) await p.route("**/*", (route) => route.abort());
+      const p =
+        widget && desktop
+          ? desktop.contexts()[0].pages()[0]
+          : await browser.newPage({ viewport: { width, height: 800 } });
+      if (widget && desktop) {
+        assert.ok(
+          p &&
+            (await p.evaluate(
+              () =>
+                location.origin === "vector://vector" &&
+                !localStorage.getItem("mx_user_id") &&
+                !localStorage.getItem("mx_access_token"),
+            )),
+          "Use an isolated, signed-out Element Desktop test profile",
+        );
+      }
+      if (real)
+        await p.route("**/*", (route) =>
+          desktop && route.request().url().startsWith("vector://vector/")
+            ? route.continue()
+            : route.abort(),
+        );
       p.setDefaultTimeout(real ? 20000 : 9000);
       p.on("pageerror", (e) => console.error(e.message));
       await p.route(origin + "/**", async (route) => {
@@ -113,7 +139,14 @@ async function main() {
             user: u.user_id,
             password,
           });
-        return require("./element.cjs")(p, { mx, room, u, origin, local });
+        return require("./element.cjs")(p, {
+          mx,
+          room,
+          u,
+          origin,
+          local,
+          desktop,
+        });
       }
       if (widget) {
         const credentials = await mx(
@@ -207,6 +240,7 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
     );
   } finally {
     await browser?.close();
+    await desktop?.close();
     server.close();
     sable?.close();
   }

@@ -29,7 +29,7 @@ Für Coolify das Git-Repository als Dockerfile-Anwendung mit internem Port 3000 
 | HOMESERVER | Client-API-Origin des Bots |
 | BOT_ID, BOT_TOKEN | Vollständige Matrix-ID und Secret desselben Bot-Geräts |
 | ROOMS | Erlaubte interne Raum-IDs, durch Leerzeichen getrennt. Keine Aliasse |
-| FRAMES | Vertrauenswürdige HTTPS-Origins der einbettenden Clients, durch Leerzeichen getrennt |
+| FRAMES | Vertrauenswürdige HTTPS-Origins der einbettenden Clients, durch Leerzeichen getrennt. Für Element Desktop optional vector://vector hinzufügen |
 | ISSUERS | JSON-Zuordnung von MXID-Servernamen zu geprüften HTTPS-Föderationsendpunkten für OpenID |
 
 Keine vom Nutzer vorgegebenen Server auflösen. Bei Delegation das Ziel vorab anhand der Serverkonfiguration prüfen. Ausgehenden Verkehr auf die konfigurierten Ziele beschränken. Die Domain für Activities sollte ausschließlich diese Anwendung ausliefern.
@@ -66,7 +66,7 @@ Der Integrationstest erzeugt einen temporären Synapse mit lokaler Registrierung
 ## Abnahmestand
 
 - Lokal geprüft wurden fünf Regelmodule, private Ansichten, Synapse-OpenID, Browser-Bestätigung, Widget-Handshake mit Testhost, zwei getrennte Browser mit 390 und 980 Pixel Breite, Neuladen, Sieg und Rückkehr zur Lobby bei Vier in einer Reihe.
-- Noch offen sind reale Element-Desktop-Tests, bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
+- Noch offen sind bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
 - VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
 
 Siehe [Betrieb und Sicherheit](SECURITY.md), [Herkunft](NOTICE) und [Lizenz](LICENSE).
@@ -106,7 +106,7 @@ unset pw peer MATRIX_TEST_PEER
 
 ### Element Web
 
-Getestet mit der unveränderten Web-Auslieferung von Element Web 1.12.38 in Chromium. Das Testskript lädt die Sitzung eines temporären lokalen Synapse-Nutzers, öffnet den Raum und die Erweiterung über die Element-Oberfläche und bestätigt die Widget- und OpenID-Dialoge. Das Widget spielt gegen eine zweite Browser-Sitzung bis zum Sieg und kehrt in die Lobby zurück. Der zweite Browser lädt während der Partie neu. Die lokale Testumgebung ersetzt die HTTPS-Adressen über Playwright und sperrt externe Anfragen. Die Anmeldung am Element-Konto selbst, Desktop und Videoanrufe sind hier nicht Gegenstand des Tests.
+Getestet mit der unveränderten Web-Auslieferung von Element Web 1.12.38 in Chromium. Das Testskript lädt die Sitzung eines temporären lokalen Synapse-Nutzers, öffnet den Raum und die Erweiterung über die Element-Oberfläche und bestätigt die Widget- und OpenID-Dialoge. Das Widget spielt gegen eine zweite Browser-Sitzung bis zum Sieg und kehrt in die Lobby zurück. Der zweite Browser lädt während der Partie neu. Die lokale Testumgebung ersetzt die HTTPS-Adressen über Playwright und sperrt externe Anfragen. Die Anmeldung am Element-Konto selbst und Videoanrufe sind hier nicht Gegenstand des Tests.
 
 ```bash
 set -e
@@ -133,3 +133,21 @@ SABLE_DIR="$web" ./integration.sh
 ```
 
 Sable sendet beim Einbetten weder Referrer noch parentUrl. Der Launcher nutzt in Chromium die vom Browser bereitgestellte direkte Eltern-Origin. Für andere Browser ohne diese Information bleibt die Unterstützung zu prüfen.
+
+### Element Desktop
+
+Element Desktop 1.12.38 für Linux wurde mit einem separaten Profil, lokalem Synapse und Chromium als Gegenspieler getestet. Widget-Freigabe, OpenID, Beitritt, sieben abwechselnde Züge, Neuladen des Gegenspielers und Rückkehr zur Lobby funktionierten. Der Test stellt die lokale Matrix-Sitzung vorab im Desktop-Profil bereit.
+
+Für die Desktop-App die explizite Origin `vector://vector` zur Liste FRAMES hinzufügen und den Dienst neu starten. Auch der Reverse-Proxy muss diese Einbettung erlauben. Die übrigen Endpunkte benötigen weiterhin HTTPS.
+
+```dotenv
+FRAMES="https://app.element.io https://app.sable.moe vector://vector"
+```
+
+Zum Wiederholen einen leeren, separaten Element-Desktop-Testprozess in einer isolierten Linux-Testumgebung mit funktionierendem Schlüsselbund und englischer Oberfläche starten. Der lokale Debug-Port erlaubt vollständigen Zugriff auf das Testprofil. Nur auf Loopback in einer vertrauenswürdigen Umgebung verwenden. Keine vorhandene persönliche Sitzung verwenden.
+
+```sh
+element-desktop --user-data-dir="$(mktemp -d)" --remote-debugging-port=0
+```
+
+In einem zweiten Terminal nach `npm run build` den von Element ausgegebenen DevTools-Port als `QA_DESKTOP_PORT` setzen und `./integration.sh` ausführen. ELEMENT_DIR und SABLE_DIR dabei nicht setzen. Anschließend den Testprozess schließen und das temporäre Profil entfernen.

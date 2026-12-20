@@ -1,7 +1,7 @@
 const path = require("node:path");
-module.exports = async function element(p, { mx, room, u, origin, local }) {
-  const host = "https://host.test";
-  const root = path.resolve(process.env.ELEMENT_DIR);
+module.exports = async function element(p, { room, u, local, desktop }) {
+  const host = desktop ? "vector://vector" : "https://host.test";
+  const root = path.resolve(process.env.ELEMENT_DIR || ".");
   const hs = "https://matrix.test";
   await p.route(hs + "/**", async (route) => {
     try {
@@ -14,34 +14,35 @@ module.exports = async function element(p, { mx, room, u, origin, local }) {
       await route.abort().catch(() => {});
     }
   });
-  await p.route(host + "/**", async (route) => {
-    const { pathname } = new URL(route.request().url());
-    if (pathname.startsWith("/config"))
-      return route.fulfill({
-        json: {
-          default_server_config: {
-            "m.homeserver": { base_url: hs, server_name: "test.local" },
+  if (!desktop)
+    await p.route(host + "/**", async (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname.startsWith("/config"))
+        return route.fulfill({
+          json: {
+            default_server_config: {
+              "m.homeserver": { base_url: hs, server_name: "test.local" },
+            },
+            disable_guests: true,
+            disable_custom_urls: true,
+            default_country_code: "DE",
+            integrations_ui_url: "",
+            integrations_rest_url: "",
+            integrations_widgets_urls: [],
+            show_labs_settings: false,
           },
-          disable_guests: true,
-          disable_custom_urls: true,
-          default_country_code: "DE",
-          integrations_ui_url: "",
-          integrations_rest_url: "",
-          integrations_widgets_urls: [],
-          show_labs_settings: false,
-        },
-      });
-    const file = path.resolve(
-      root,
-      "." + (pathname === "/" ? "/index.html" : pathname),
-    );
-    if (!file.startsWith(root + path.sep)) return route.abort();
-    try {
-      await route.fulfill({ path: file });
-    } catch {
-      await route.fulfill({ status: 404 });
-    }
-  });
+        });
+      const file = path.resolve(
+        root,
+        "." + (pathname === "/" ? "/index.html" : pathname),
+      );
+      if (!file.startsWith(root + path.sep)) return route.abort();
+      try {
+        await route.fulfill({ path: file });
+      } catch {
+        await route.fulfill({ status: 404 });
+      }
+    });
   await p.addInitScript(
     ({ host, hs, u }) => {
       if (location.origin === host) {
@@ -59,7 +60,10 @@ module.exports = async function element(p, { mx, room, u, origin, local }) {
     },
     { host, hs, u },
   );
-  await p.goto(host + "/#/room/" + room);
+  if (desktop) {
+    await p.reload();
+    await p.evaluate((room) => (location.hash = "/room/" + room), room);
+  } else await p.goto(host + "/#/room/" + room);
   await p
     .getByText(/Matrix Activities widget added/)
     .first()
@@ -72,6 +76,6 @@ module.exports = async function element(p, { mx, room, u, origin, local }) {
   await w.getByText("Mit Matrix anmelden").click();
   await p.getByText("Continue", { exact: true }).last().click();
   await w.getByText("Spiel auswählen").waitFor();
-  console.log("Element Web widget OpenID passed");
+  console.log("Element widget OpenID passed");
   return w;
 };

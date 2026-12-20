@@ -10,7 +10,12 @@ function gateway(env, request = fetch) {
     issuers = new Map(Object.entries(JSON.parse(env.ISSUERS)));
   const origins = FRAMES.split(" "),
     allowed = ROOMS.split(" ");
-  for (const o of [ORIGIN, ...origins, HOMESERVER, ...issuers.values()])
+  for (const o of [
+    ORIGIN,
+    ...origins.filter((o) => o !== "vector://vector"),
+    HOMESERVER,
+    ...issuers.values(),
+  ])
     check(new URL(o).origin === o && o.startsWith("https://"));
   check(BOT_TOKEN && BOT_ID && allowed.every((r) => r.startsWith("!")));
   const db = new DatabaseSync(env.DB || "activities.db");
