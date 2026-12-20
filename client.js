@@ -463,8 +463,12 @@ function draw() {
 if (window.parent !== window && params.get("widgetId")) {
   widget = new WidgetApi(
     params.get("widgetId"),
-    new URL(document.referrer || params.get("parentUrl") || location.origin)
-      .origin,
+    new URL(
+      location.ancestorOrigins?.[0] ||
+        document.referrer ||
+        params.get("parentUrl") ||
+        location.origin,
+    ).origin,
   );
   widget.start();
 }

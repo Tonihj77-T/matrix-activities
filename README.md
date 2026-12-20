@@ -66,7 +66,7 @@ Der Integrationstest erzeugt einen temporären Synapse mit lokaler Registrierung
 ## Abnahmestand
 
 - Lokal geprüft wurden fünf Regelmodule, private Ansichten, Synapse-OpenID, Browser-Bestätigung, Widget-Handshake mit Testhost, zwei getrennte Browser mit 390 und 980 Pixel Breite, Neuladen, Sieg und Rückkehr zur Lobby bei Vier in einer Reihe.
-- Noch offen sind reale Sable-v2- und Element-Desktop-Tests, bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
+- Noch offen sind reale Element-Desktop-Tests, bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
 - VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
 
 Siehe [Betrieb und Sicherheit](SECURITY.md), [Herkunft](NOTICE) und [Lizenz](LICENSE).
@@ -117,3 +117,19 @@ tar -xzf "$web.tar.gz" --strip-components=1 -C "$web"
 npm run build
 ELEMENT_DIR="$web" ./integration.sh
 ```
+
+### Sable Web
+
+Der Web-Build v26.12.3 wurde mit Chromium und lokalem Synapse getestet. Der Test meldet ein neu erzeugtes Konto per Passwort in Sable an, öffnet das Raumwidget und authentifiziert sich über OpenID. Eine Partie Vier in einer Reihe gegen eine zweite Browser-Sitzung lief bis zum Sieg und zurück zur Lobby. Für die Worker von Sable stellt der Test einen temporären HTTPS-Server auf Loopback bereit. Chromium vertraut dem kurzlebigen Testschlüssel nur für diesen Durchlauf. OpenSSL wird benötigt.
+
+```bash
+set -e
+web=$(mktemp -d)
+curl -fLsS https://git.sable.moe/SableClient/sable-next/releases/download/v26.12.3/sable-26.12.3-web.tar.gz -o "$web.tar.gz"
+echo "990b274b176da52b08fff68ef43a7912ac4126f35e65b931f8f01244b6fc8c89  $web.tar.gz" | sha256sum -c
+tar -xzf "$web.tar.gz" -C "$web"
+npm run build
+SABLE_DIR="$web" ./integration.sh
+```
+
+Sable sendet beim Einbetten weder Referrer noch parentUrl. Der Launcher nutzt in Chromium die vom Browser bereitgestellte direkte Eltern-Origin. Für andere Browser ohne diese Information bleibt die Unterstützung zu prüfen.

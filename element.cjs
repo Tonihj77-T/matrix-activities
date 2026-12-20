@@ -14,22 +14,6 @@ module.exports = async function element(p, { mx, room, u, origin, local }) {
       await route.abort().catch(() => {});
     }
   });
-  await mx(
-    "rooms/" +
-      encodeURIComponent(room) +
-      "/state/im.vector.modular.widgets/activities",
-    {
-      type: "m.custom",
-      name: "Matrix Activities",
-      id: "activities",
-      url:
-        origin +
-        "/widget?widgetId=$matrix_widget_id&roomId=$matrix_room_id&userId=$matrix_user_id",
-      data: {},
-    },
-    u,
-    "PUT",
-  );
   await p.route(host + "/**", async (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname.startsWith("/config"))

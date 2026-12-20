@@ -16,11 +16,12 @@ async function mx(path, body, account, method = "POST") {
   return r.json();
 }
 async function main() {
+  const password = crypto.randomUUID();
   const register = () =>
     mx("register", {
       auth: { type: "m.login.dummy" },
       username: "u" + crypto.randomUUID().slice(0, 8),
-      password: crypto.randomUUID(),
+      password,
     });
   const [a, b, bot] = await Promise.all([register(), register(), register()]);
   const { room_id: room } = await mx(
@@ -29,6 +30,10 @@ async function main() {
     a,
   );
   for (const u of [b, bot]) await mx("join/" + encodeURIComponent(room), {}, u);
+  const sable = process.env.SABLE_DIR
+    ? await require("./sable.cjs").serve(local)
+    : null;
+  const real = !!(sable || process.env.ELEMENT_DIR);
   const server = gateway(
     {
       BOT_ID: bot.user_id,
@@ -36,7 +41,7 @@ async function main() {
       ORIGIN: origin,
       HOMESERVER: "https://test.local",
       ISSUERS: '{"test.local":"https://test.local"}',
-      FRAMES: "https://host.test",
+      FRAMES: sable?.host || "https://host.test",
       ROOMS: room,
       DB: ":memory:",
     },
@@ -59,13 +64,17 @@ async function main() {
     assert.equal(res.status, 200, "Synapse OpenID");
     browser = await chromium.launch({
       executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
-      args: ["--no-sandbox"],
+      args: [
+        "--no-sandbox",
+        ...(sable
+          ? ["--ignore-certificate-errors-spki-list=" + sable.pin]
+          : []),
+      ],
     });
     async function signIn(u, width, widget = false) {
       const p = await browser.newPage({ viewport: { width, height: 800 } });
-      if (process.env.ELEMENT_DIR)
-        await p.route("**/*", (route) => route.abort());
-      p.setDefaultTimeout(process.env.ELEMENT_DIR ? 20000 : 9000);
+      if (real) await p.route("**/*", (route) => route.abort());
+      p.setDefaultTimeout(real ? 20000 : 9000);
       p.on("pageerror", (e) => console.error(e.message));
       await p.route(origin + "/**", async (route) => {
         const r = route.request();
@@ -81,7 +90,29 @@ async function main() {
           body: Buffer.from(await resp.arrayBuffer()),
         });
       });
-      if (widget && process.env.ELEMENT_DIR) {
+      if (widget && real) {
+        await mx(
+          "rooms/" +
+            encodeURIComponent(room) +
+            "/state/im.vector.modular.widgets/activities",
+          {
+            type: "m.custom",
+            name: "Matrix Activities",
+            id: "activities",
+            url:
+              origin +
+              "/widget?widgetId=$matrix_widget_id&roomId=$matrix_room_id&userId=$matrix_user_id",
+            data: {},
+          },
+          u,
+          "PUT",
+        );
+        if (sable)
+          return require("./sable.cjs").signIn(p, {
+            host: sable.host,
+            user: u.user_id,
+            password,
+          });
         return require("./element.cjs")(p, { mx, room, u, origin, local });
       }
       if (widget) {
@@ -144,13 +175,13 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       await p.getByText("Spiel auswählen").waitFor();
       return p;
     }
-    const element = !!process.env.ELEMENT_DIR;
-    if (!element) {
+
+    if (!real) {
       await signIn(a, 700, true);
       console.log("Cross-origin Widget API passed");
     }
     const [one, two] = await Promise.all([
-      element ? signIn(a, 1280, true) : signIn(a, 390),
+      real ? signIn(a, 1280, true) : signIn(a, 390),
       signIn(b, 980),
     ]);
     await one.getByText("Vier in einer Reihe").click();
@@ -163,7 +194,7 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
         .locator(".board button")
         .nth(n % 2)
         .click();
-      if (n === (element ? 3 : 2)) {
+      if (n === (real ? 3 : 2)) {
         await p.getByText(/Am Zug/).waitFor();
         await p.reload();
       }
@@ -177,6 +208,7 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
   } finally {
     await browser?.close();
     server.close();
+    sable?.close();
   }
 }
 main().catch((e) => {
