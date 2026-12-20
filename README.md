@@ -1,0 +1,72 @@
+# Matrix Activities
+
+Gemeinsam im Matrix-Raum spielen. Der Tisch läuft als Widget oder im Browser. Audio, Kamera und Bildschirmfreigabe bleiben beim Matrix-Client. Der Gateway fordert keine Medienrechte an.
+
+**Testversion für kontrollierte Räume.** Die öffentliche Freigabe steht aus. Pro Raum gibt es einen Tisch. Jede Person braucht ein eigenes Matrix-Konto und muss Mitglied sein. Es gibt keine zusätzlichen Spielekonten.
+
+| Spiel | Personen | Regelmodul |
+| --- | ---: | --- |
+| Wilde Acht | 2–8 | Crazy Eights, private Hand, Farbwahl, automatische Ansage der letzten Karte |
+| Jokerjagd | 2–6 | GameNest Old Maid, verdecktes Ziehen |
+| Schach | 2 | GameNest mit chess.js, einschließlich Umwandlung |
+| Reversi | 2 | GameNest, 8 × 8 |
+| Vier in einer Reihe | 2 | GameNest, 7 × 6 |
+
+Wilde Acht nutzt ein gewöhnliches 52er-Blatt. Auf eine Karte passt dieselbe Farbe oder derselbe Wert. Eine Acht erlaubt eine neue Farbe. Ziehen beendet den Zug. Die erste leere Hand gewinnt.
+
+## Installation mit Docker Compose
+
+1. Eine eigene HTTPS-Domain und einen dedizierten normalen Matrix-Benutzer vorbereiten. Bot in den Test­raum einladen und die Einladung mit diesem Konto annehmen. Den Bot ohne Adminrechte betreiben. Ein eigenes Gerät für sein Access-Token verwenden. Keine persönlichen Tokens verwenden.
+2. Repository auschecken, `.env.example` nach `.env` kopieren, Dateirechte auf 600 setzen und alle Werte ersetzen. Bot-Token als Secret behandeln.
+3. `docker compose up -d --build --wait` starten. Hinter einem TLS-Reverse-Proxy auf `127.0.0.1:13000` betreiben. Der Proxy muss Origin und Authorization weitergeben. Querystrings und Autorisierungsheader aus Logs entfernen. HTTPS erzwingen. Kein zusätzliches X-Frame-Options setzen.
+4. `curl -fsS https://activities.example.org/health` muss `ok` liefern. Diese Prüfung misst die Erreichbarkeit des Prozesses. Die Anmeldung separat testen.
+
+Für Coolify das Git-Repository als Dockerfile-Anwendung mit internem Port 3000 einrichten, Domain mit TLS verbinden und die Variablen aus der Vorlage im Dashboard setzen. Dort JSON ohne äußere Shell-Anführungszeichen eintragen. Persistentes Volume für /data mit Schreibrecht für UID 1000 mounten. Genau eine Replik verwenden. Healthcheck-Pfad /health. Coolify selbst wurde noch nicht getestet.
+
+| Variable | Bedeutung |
+| --- | --- |
+| ORIGIN | Externe HTTPS-Origin des Launchers, ohne Pfad oder abschließenden Schrägstrich |
+| HOMESERVER | Client-API-Origin des Bots |
+| BOT_ID, BOT_TOKEN | Vollständige Matrix-ID und Secret desselben Bot-Geräts |
+| ROOMS | Erlaubte interne Raum-IDs, durch Leerzeichen getrennt. Keine Aliasse |
+| FRAMES | Vertrauenswürdige HTTPS-Origins der einbettenden Clients, durch Leerzeichen getrennt |
+| ISSUERS | JSON-Zuordnung von MXID-Servernamen zu geprüften HTTPS-Föderationsendpunkten für OpenID |
+
+Keine vom Nutzer vorgegebenen Server auflösen. Bei Delegation das Ziel vorab anhand der Serverkonfiguration prüfen. Ausgehenden Verkehr auf die konfigurierten Ziele beschränken. Die Domain für Activities sollte ausschließlich diese Anwendung ausliefern.
+
+## Spielen
+
+Im Client mit Berechtigung für Widgets die folgende URL als benutzerdefiniertes Widget eintragen. Die Platzhalter stehen wörtlich in der Vorlage.
+
+```text
+https://activities.example.org/widget?widgetId=$matrix_widget_id&roomId=$matrix_room_id&userId=$matrix_user_id
+```
+
+„Mit Matrix anmelden“ anklicken und OpenID bestätigen. Für den Wechsel aus dem Widget „Im Browser fortsetzen“ und innerhalb einer Minute „Jetzt öffnen“ wählen. Bei blockiertem Drittanbieter-Speicher muss man sich nach einem Neuladen des Widgets neu anmelden. Der bisherige Sitz bleibt an die Matrix-ID gebunden.
+
+Ohne Widget die Domain im Browser öffnen, Raum-ID und Matrix-ID eingeben und den selbst angeforderten Befehl innerhalb von zwei Minuten im selben unverschlüsselten Raum senden. Danach „Gesendet, anmelden“ wählen. **Niemals Befehle anderer Personen zur Anmeldung kopieren.** Die Nachricht bleibt im Raum sichtbar. Der Browser behält einen zweiten, geheimen Nachweis. In verschlüsselten Räumen ist dieser Weg gesperrt.
+
+Eine Person wählt ein Spiel. Die anderen öffnen dieselbe Lobby und treten bei. Der Gastgeber startet. Abmelden oder Tab schließen gibt den Sitz nicht frei. Wer eine laufende Partie verlässt, beendet sie für alle. Ein Moderator mit Kick-Recht kann einen verwaisten Tisch schließen.
+
+## Entwicklung und Überprüfung
+
+Node 24, npm, Docker und Chromium verwenden.
+
+```sh
+npm ci --ignore-scripts
+npm test
+CHROMIUM=/usr/bin/chromium ./integration.sh
+node --env-file=.env server.js
+```
+
+Der letzte Befehl startet den HTTP-Dienst an Port 3000. Für die Bedienung den konfigurierten HTTPS-Proxy verwenden. Falls Docker die npm-Registry nicht erreicht, vor dem Build auf derselben Plattform mit `npm ci --ignore-scripts --cache .npm-cache` den Cache anlegen. Keine TLS-Prüfungen abschalten.
+
+Der Integrationstest erzeugt einen temporären Synapse mit lokaler Registrierung auf einem zufälligen Loopback-Port. Er verwendet normale Konten, eine simulierte Widget-Gegenstelle und zwei Chromium-Kontexte. Playwright leitet HTTPS-Testadressen an lokale HTTP-Dienste weiter. Damit wird kein öffentliches TLS-Deployment geprüft.
+
+## Abnahmestand
+
+- Lokal geprüft wurden fünf Regelmodule, private Ansichten, Synapse-OpenID, Browser-Bestätigung, Widget-Handshake mit Testhost, zwei getrennte Browser mit 390 und 980 Pixel Breite, Neuladen, Sieg und Rückkehr zur Lobby bei Vier in einer Reihe.
+- Noch offen sind reale Sable-v2- und Element-Web/Desktop-Tests, Tuwunel mit matrix.org im selben Raum, bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Last- und Wiederherstellungstests sowie unabhängige Sicherheits- und Rechteprüfung.
+- VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
+
+Siehe [Betrieb und Sicherheit](SECURITY.md), [Herkunft](NOTICE) und [Lizenz](LICENSE).
