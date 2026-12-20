@@ -1,7 +1,7 @@
 const gateway = require("./server"),
   { chromium } = require("playwright-core"),
   assert = require("node:assert/strict");
-const local = "http://127.0.0.1:18008",
+const local = "http://127.0.0.1:" + (process.env.SYNAPSE_PORT || 18008),
   origin = "https://activities.test";
 async function mx(path, body, account, method = "POST") {
   const r = await fetch(local + "/_matrix/client/v3/" + path, {
