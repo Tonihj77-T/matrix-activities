@@ -65,6 +65,8 @@ Der Integrationstest erzeugt einen temporären Synapse mit lokaler Registrierung
 
 ## Abnahmestand
 
+Die [Kompatibilitätsmatrix](COMPATIBILITY.md) enthält die getesteten Versionen, Kombinationen und offenen Medienprüfungen.
+
 - Lokal geprüft wurden fünf Regelmodule, private Ansichten, Synapse-OpenID, Browser-Bestätigung, Widget-Handshake mit Testhost, zwei getrennte Browser mit 390 und 980 Pixel Breite, Neuladen, Sieg und Rückkehr zur Lobby bei Vier in einer Reihe.
 - Noch offen sind bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
 - VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
