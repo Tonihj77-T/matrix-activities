@@ -66,7 +66,7 @@ Der Integrationstest erzeugt einen temporären Synapse mit lokaler Registrierung
 ## Abnahmestand
 
 - Lokal geprüft wurden fünf Regelmodule, private Ansichten, Synapse-OpenID, Browser-Bestätigung, Widget-Handshake mit Testhost, zwei getrennte Browser mit 390 und 980 Pixel Breite, Neuladen, Sieg und Rückkehr zur Lobby bei Vier in einer Reihe.
-- Noch offen sind reale Sable-v2- und Element-Web/Desktop-Tests, bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
+- Noch offen sind reale Sable-v2- und Element-Desktop-Tests, bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
 - VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
 
 Siehe [Betrieb und Sicherheit](SECURITY.md), [Herkunft](NOTICE) und [Lizenz](LICENSE).
@@ -102,4 +102,18 @@ read -rs -p 'Testpasswort: ' pw
 read -rs -p 'matrix.org Testtoken: ' peer
 printf '%s\n%s\n' "$pw" "$peer" | node live.cjs
 unset pw peer MATRIX_TEST_PEER
+```
+
+### Element Web
+
+Getestet mit der unveränderten Web-Auslieferung von Element Web 1.12.38 in Chromium. Das Testskript lädt die Sitzung eines temporären lokalen Synapse-Nutzers, öffnet den Raum und die Erweiterung über die Element-Oberfläche und bestätigt die Widget- und OpenID-Dialoge. Das Widget spielt gegen eine zweite Browser-Sitzung bis zum Sieg und kehrt in die Lobby zurück. Der zweite Browser lädt während der Partie neu. Die lokale Testumgebung ersetzt die HTTPS-Adressen über Playwright und sperrt externe Anfragen. Die Anmeldung am Element-Konto selbst, Desktop und Videoanrufe sind hier nicht Gegenstand des Tests.
+
+```bash
+set -e
+web=$(mktemp -d)
+curl -fLsS https://github.com/element-hq/element-web/releases/download/v1.12.38/element-v1.12.38.tar.gz -o "$web.tar.gz"
+echo "ecd24924da6c39a4d2bd73ec8855f710306435bb578705976fb8e8c8071e133c  $web.tar.gz" | sha256sum -c
+tar -xzf "$web.tar.gz" --strip-components=1 -C "$web"
+npm run build
+ELEMENT_DIR="$web" ./integration.sh
 ```

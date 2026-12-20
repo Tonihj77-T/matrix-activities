@@ -63,7 +63,9 @@ async function main() {
     });
     async function signIn(u, width, widget = false) {
       const p = await browser.newPage({ viewport: { width, height: 800 } });
-      p.setDefaultTimeout(9000);
+      if (process.env.ELEMENT_DIR)
+        await p.route("**/*", (route) => route.abort());
+      p.setDefaultTimeout(process.env.ELEMENT_DIR ? 20000 : 9000);
       p.on("pageerror", (e) => console.error(e.message));
       await p.route(origin + "/**", async (route) => {
         const r = route.request();
@@ -79,6 +81,9 @@ async function main() {
           body: Buffer.from(await resp.arrayBuffer()),
         });
       });
+      if (widget && process.env.ELEMENT_DIR) {
+        return require("./element.cjs")(p, { mx, room, u, origin, local });
+      }
       if (widget) {
         const credentials = await mx(
           "user/" + encodeURIComponent(u.user_id) + "/openid/request_token",
@@ -139,9 +144,15 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       await p.getByText("Spiel auswählen").waitFor();
       return p;
     }
-    await signIn(a, 700, true);
-    console.log("Cross-origin Widget API passed");
-    const [one, two] = await Promise.all([signIn(a, 390), signIn(b, 980)]);
+    const element = !!process.env.ELEMENT_DIR;
+    if (!element) {
+      await signIn(a, 700, true);
+      console.log("Cross-origin Widget API passed");
+    }
+    const [one, two] = await Promise.all([
+      element ? signIn(a, 1280, true) : signIn(a, 390),
+      signIn(b, 980),
+    ]);
     await one.getByText("Vier in einer Reihe").click();
     await two.getByText("Beitreten").click();
     await one.getByText("Starten").click();
@@ -152,7 +163,7 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
         .locator(".board button")
         .nth(n % 2)
         .click();
-      if (n === 2) {
+      if (n === (element ? 3 : 2)) {
         await p.getByText(/Am Zug/).waitFor();
         await p.reload();
       }

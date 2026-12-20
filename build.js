@@ -29,6 +29,7 @@ buildSync({
 });
 buildSync({
   entryPoints: ["client.js"],
+  drop: ["console"], // Widget SDK debug messages can contain OpenID credentials.
   bundle: true,
   outfile: "public/app.js",
 });
