@@ -1,0 +1,22 @@
+services:
+  activities:
+    build: .
+    environment:
+      ORIGIN: ${ORIGIN:?}
+      HOMESERVER: ${HOMESERVER:?}
+      BOT_ID: ${BOT_ID:?}
+      BOT_TOKEN: ${BOT_TOKEN:?}
+      ISSUERS: ${ISSUERS:?}
+      FRAMES: ${FRAMES:?}
+      ROOMS: ${ROOMS:?}
+    expose: ["3000"]
+    ports: ["127.0.0.1:13000:3000"]
+    volumes: ["data:/data"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    init: true
+    restart: unless-stopped
+    pids_limit: 96
+volumes:
+  data:

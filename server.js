@@ -209,7 +209,8 @@ function gateway(env, request = fetch) {
         FRAMES,
     );
     try {
-      const path = req.url.split("?")[0];
+      const route = req.url.split("?")[0];
+      const path = route === "/widget" ? "/" : route;
       if (req.method === "GET") {
         if (path === "/health") return res.end("ok");
         const mime = new Map([
