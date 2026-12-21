@@ -1,0 +1,96 @@
+services:
+  activities:
+    build: .
+    environment:
+      ORIGIN: ${ORIGIN:-https://activities.tonihj77.de}
+      HOMESERVER: ${HOMESERVER:-https://matrix.tonihj77.de}
+      BOT_ID: ${BOT_ID:-@activities:tonihj77.de}
+      BOT_TOKEN: ${BOT_TOKEN:?}
+      ISSUERS: ${ISSUERS:-}
+      DISCOVERY: ${DISCOVERY:-auto}
+      ALLOWED_SERVERS: ${ALLOWED_SERVERS:-}
+      DENIED_SERVERS: ${DENIED_SERVERS:-}
+      FRAMES: ${FRAMES:-https://app.element.io https://app.sable.moe https://ketesa.tonihj77.de vector://vector}
+      ROOMS: ${ROOMS:-*}
+      ROOM_NOTICES: ${ROOM_NOTICES:-true}
+      AUTO_ACCEPT_INVITES: ${AUTO_ACCEPT_INVITES:-true}
+      MAX_TABLES_PER_ROOM: ${MAX_TABLES_PER_ROOM:-8}
+      VTT_URL: ${VTT_URL:-https://vtt.tonihj77.de}
+      VTT_UPSTREAM: http://vtt:8272
+      SCRIBBL_URL: ${SCRIBBL_URL:-https://scribbl.tonihj77.de}
+      SCRIBBL_UPSTREAM: http://scribble:8080
+      GAMENEST_URL: ${GAMENEST_URL:-}
+      GAMENEST_TOKEN: ${GAMENEST_TOKEN:-}
+      PROVIDERS: ${PROVIDERS:-}
+      CALL_URL: ${CALL_URL:-}
+      CALL_ORIGINS: ${CALL_ORIGINS:-}
+      TRUST_PROXY: "true"
+    expose:
+      - "3000"
+      - "3001"
+      - "3002"
+    volumes:
+      - activities-data:/data
+    networks:
+      - coolify
+      - internal
+    depends_on:
+      - vtt
+      - scribble
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    init: true
+    restart: unless-stopped
+    pids_limit: 128
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - "traefik.http.routers.activities.rule=Host(`activities.tonihj77.de`)"
+      - traefik.http.routers.activities.entrypoints=https
+      - traefik.http.routers.activities.tls=true
+      - traefik.http.routers.activities.tls.certresolver=letsencrypt
+      - traefik.http.routers.activities.service=activities
+      - traefik.http.services.activities.loadbalancer.server.port=3000
+      - "traefik.http.routers.activities-vtt.rule=Host(`vtt.tonihj77.de`)"
+      - traefik.http.routers.activities-vtt.entrypoints=https
+      - traefik.http.routers.activities-vtt.tls=true
+      - traefik.http.routers.activities-vtt.tls.certresolver=letsencrypt
+      - traefik.http.routers.activities-vtt.service=activities-vtt
+      - traefik.http.services.activities-vtt.loadbalancer.server.port=3001
+      - "traefik.http.routers.activities-scribbl.rule=Host(`scribbl.tonihj77.de`)"
+      - traefik.http.routers.activities-scribbl.entrypoints=https
+      - traefik.http.routers.activities-scribbl.tls=true
+      - traefik.http.routers.activities-scribbl.tls.certresolver=letsencrypt
+      - traefik.http.routers.activities-scribbl.service=activities-scribbl
+      - traefik.http.services.activities-scribbl.loadbalancer.server.port=3002
+
+  vtt:
+    image: arnoldsmith86/virtualtabletop:latest
+    expose:
+      - "8272"
+    volumes:
+      - vtt-data:/var/www/virtualtabletop/save
+    networks:
+      - internal
+    restart: unless-stopped
+
+  scribble:
+    image: biosmarcel/scribble.rs:latest
+    expose:
+      - "8080"
+    networks:
+      - internal
+    restart: unless-stopped
+
+volumes:
+  activities-data:
+  vtt-data:
+
+networks:
+  coolify:
+    external: true
+  internal:
+    driver: bridge
