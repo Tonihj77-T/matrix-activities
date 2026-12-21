@@ -510,8 +510,33 @@ function categoryLabel(cat) {
 
 function draw() {
   root.replaceChildren();
-  const { user, room, catalog, tables = [], table: t } = current;
+  const { user, room, catalog, tables = [], table: t, rtc } = current;
+  const rtcUsers = new Set(rtc?.participants || []);
   el("small", user + " · " + room);
+
+  if (rtc?.active) {
+    const bar = el("div", "", root, "rtc-bar");
+    el(
+      "strong",
+      T("MatrixRTC-Call aktiv", "MatrixRTC call active") +
+        " (" +
+        rtc.callCount +
+        ")",
+      bar,
+    );
+    const names = el("span", "", bar, "rtc-names");
+    for (const p of rtc.participants.slice(0, 8)) {
+      el(
+        "span",
+        p === user ? T("du", "you") : p.split(":")[0].slice(1),
+        names,
+        "badge live",
+      );
+    }
+    if (rtc.participants.length > 8) {
+      el("span", "+" + (rtc.participants.length - 8), names, "badge");
+    }
+  }
 
   const meta = t ? catalog.find((g) => g.id === t.game) : null;
 

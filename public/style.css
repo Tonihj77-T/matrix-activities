@@ -320,3 +320,47 @@ button.card:not(:disabled) {
 .diamonds {
   color: #ab2144;
 }
+.rtc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #13312b;
+  border: 1px solid #2b6e5e;
+  font-size: 0.9rem;
+}
+.rtc-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+@media (max-width: 640px) {
+  body {
+    padding: 10px;
+  }
+  button,
+  a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  section.catalog {
+    grid-template-columns: 1fr;
+  }
+  .board {
+    max-width: min(94vw, 520px);
+  }
+  .activity-frame {
+    height: min(76dvh, 680px);
+  }
+  .call-pane {
+    position: static;
+    height: 360px;
+    min-height: 300px;
+  }
+}

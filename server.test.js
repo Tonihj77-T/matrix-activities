@@ -367,3 +367,49 @@ test("remote seats are reconciled after a Matrix kick with no widget polling", a
   a.deepEqual(leases.at(-1), [alice]);
   await post("launch", { id: table.id }, B, 403);
 });
+
+test("ROOMS=* and live MatrixRTC call state detection work end to end", async (t) => {
+  const server = gateway({ ...env, ROOMS: "*" }, async (url) => {
+    if (url.includes("userinfo")) return Response.json({ sub: alice });
+    if (url.endsWith("/state")) {
+      return Response.json([
+        {
+          type: "org.matrix.msc3401.call.member",
+          sender: alice,
+          state_key: "_" + alice + "_DEV1",
+          content: {
+            application: "m.call",
+            expires_ts: Date.now() + 60000,
+          },
+        },
+        {
+          type: "m.call.member",
+          state_key: bob,
+          content: {
+            memberships: [{ expires_ts: Date.now() - 1000 }],
+          },
+        },
+      ]);
+    }
+    return Response.json({
+      chunk: [alice, bot].map((u) => ({
+        type: "m.room.member",
+        content: { membership: "join" },
+        event_id: "$" + u,
+        state_key: u,
+      })),
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+  const { token } = await post("openid", {
+    user: alice,
+    room: "!any-new-room:local",
+    access_token: "alice",
+  });
+  const st = await post("status", {}, token);
+  a.equal(st.rtc.active, true);
+  a.deepEqual(st.rtc.participants, [alice]);
+  a.equal(st.rtc.callCount, 1);
+});

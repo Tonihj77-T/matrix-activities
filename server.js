@@ -23,6 +23,48 @@ function parseHttpsOrigins(raw) {
     });
 }
 
+function extractRtcParticipants(events, now = Date.now()) {
+  const participants = new Set();
+  if (!Array.isArray(events)) return [];
+  for (const ev of events) {
+    if (
+      ev?.type !== "org.matrix.msc3401.call.member" &&
+      ev?.type !== "m.call.member"
+    )
+      continue;
+    const c = ev.content;
+    if (!c || typeof c !== "object" || Object.keys(c).length === 0) continue;
+    if (Array.isArray(c.memberships)) {
+      const hasLive = c.memberships.some((m) => {
+        if (!m || typeof m !== "object") return false;
+        const exp = Number(m.expires_ts ?? m.expires ?? 0);
+        return !exp || exp > now;
+      });
+      if (
+        hasLive &&
+        typeof ev.state_key === "string" &&
+        ev.state_key.startsWith("@")
+      ) {
+        participants.add(ev.state_key);
+      }
+      continue;
+    }
+    if (c.application === "m.call" || c.focus_active || c.foci_preferred) {
+      const exp = Number(c.expires_ts ?? c.expires ?? 0);
+      if (!exp || exp > now) {
+        const uid =
+          typeof ev.sender === "string" && ev.sender.startsWith("@")
+            ? ev.sender
+            : typeof ev.state_key === "string"
+              ? ev.state_key.replace(/^_/, "").split("_")[0]
+              : "";
+        if (uid.startsWith("@")) participants.add(uid);
+      }
+    }
+  }
+  return [...participants];
+}
+
 function gateway(env, request = fetch, options = {}) {
   const { ORIGIN, BOT_TOKEN, BOT_ID, HOMESERVER, FRAMES, ROOMS } = env;
   const providers = options.providers || loadProviders(env, request);
@@ -33,8 +75,13 @@ function gateway(env, request = fetch, options = {}) {
     ...(options.discovery || {}),
   });
 
-  const origins = FRAMES.split(" ").filter(Boolean),
-    allowed = ROOMS.split(" ").filter(Boolean);
+  const origins = FRAMES.split(" ").filter(Boolean);
+  const allowAllRooms = String(ROOMS || "").trim() === "*";
+  const allowed = allowAllRooms
+    ? []
+    : String(ROOMS || "")
+        .split(" ")
+        .filter(Boolean);
   for (const o of [
     ORIGIN,
     ...origins.filter((o) => o !== "vector://vector"),
@@ -44,9 +91,13 @@ function gateway(env, request = fetch, options = {}) {
   check(
     BOT_TOKEN &&
       BOT_ID &&
-      allowed.length > 0 &&
-      allowed.every((r) => r.startsWith("!")),
+      (allowAllRooms ||
+        (allowed.length > 0 && allowed.every((r) => r.startsWith("!")))),
   );
+  const isRoomAllowed = (room) =>
+    typeof room === "string" &&
+    room.startsWith("!") &&
+    (allowAllRooms || allowed.includes(room));
 
   const callOrigins = parseHttpsOrigins(env.CALL_ORIGINS);
   let callUrl = null;
@@ -63,6 +114,7 @@ function gateway(env, request = fetch, options = {}) {
     Math.max(1, Number(env.MAX_TABLES_PER_ROOM) || 8),
   );
   const trustProxy = env.TRUST_PROXY === "true";
+  const autoAcceptInvites = env.AUTO_ACCEPT_INVITES === "true";
 
   const frameSrcList = [
     "'self'",
@@ -488,7 +540,7 @@ function gateway(env, request = fetch, options = {}) {
     if (action === "openid" || action === "challenge") {
       const { room, user } = b;
       check(
-        allowed.includes(room) &&
+        isRoomAllowed(room) &&
           typeof user === "string" &&
           /^@[^:]+:.+$/.test(user),
         403,
@@ -736,12 +788,14 @@ function gateway(env, request = fetch, options = {}) {
     }
 
     const host = selected ? selected.host || selected.players[0] : null;
+    const rtc = await getRtcStatus(room);
     return {
       user,
       room,
       catalog: games.catalog,
       tables: roomSessions.map((s) => summary(s, user)),
       table: view(selected, user),
+      rtc,
       canAnnounce: !!(
         notices &&
         selected &&
@@ -757,6 +811,89 @@ function gateway(env, request = fetch, options = {}) {
         discoveryMode: discovery.mode,
       },
     };
+  }
+
+  const rtcCache = new Map();
+  async function getRtcStatus(room) {
+    const cached = rtcCache.get(room);
+    if (cached && Date.now() - cached.time < 5000) return cached.data;
+    try {
+      const res = await request(roomUrl(room) + "/state", {
+        headers: { Authorization: "Bearer " + BOT_TOKEN },
+        redirect: "error",
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) {
+        const empty = { active: false, participants: [], callCount: 0 };
+        rtcCache.set(room, { time: Date.now(), data: empty });
+        return empty;
+      }
+      const events = await res.json();
+      const participants = extractRtcParticipants(events);
+      const result = {
+        active: participants.length > 0,
+        participants,
+        callCount: participants.length,
+      };
+      rtcCache.set(room, { time: Date.now(), data: result });
+      return result;
+    } catch {
+      const empty = { active: false, participants: [], callCount: 0 };
+      rtcCache.set(room, { time: Date.now(), data: empty });
+      return empty;
+    }
+  }
+
+  let inviteTimer = null;
+  let syncSince = "";
+  if (autoAcceptInvites) {
+    const inviteFilter = encodeURIComponent(
+      JSON.stringify({
+        presence: { types: [] },
+        account_data: { types: [] },
+        room: {
+          ephemeral: { types: [] },
+          account_data: { types: [] },
+          timeline: { limit: 0 },
+          state: { types: [] },
+          invite: { state: { types: ["m.room.member"] } },
+        },
+      }),
+    );
+    const pollInvites = async () => {
+      try {
+        const qs =
+          `?timeout=0&filter=${inviteFilter}` +
+          (syncSince ? `&since=${encodeURIComponent(syncSince)}` : "");
+        const data = await get(HOMESERVER + "/_matrix/client/v3/sync" + qs);
+        if (data?.next_batch) syncSince = data.next_batch;
+        const invites = data?.rooms?.invite || {};
+        for (const roomId of Object.keys(invites)) {
+          if (!isRoomAllowed(roomId)) continue;
+          await request(
+            HOMESERVER +
+              "/_matrix/client/v3/rooms/" +
+              encodeURIComponent(roomId) +
+              "/join",
+            {
+              method: "POST",
+              headers: {
+                Authorization: "Bearer " + BOT_TOKEN,
+                "Content-Type": "application/json",
+              },
+              body: "{}",
+              redirect: "error",
+              signal: AbortSignal.timeout(5000),
+            },
+          ).catch(() => null);
+        }
+      } catch {
+        // Ignore transient sync errors; retry on next tick.
+      }
+    };
+    inviteTimer = setInterval(pollInvites, 15000);
+    inviteTimer.unref();
+    pollInvites();
   }
 
   function clientIp(req) {
@@ -900,6 +1037,7 @@ function gateway(env, request = fetch, options = {}) {
     stopped = true;
     clearInterval(accessTimer);
     clearInterval(timer);
+    if (inviteTimer) clearInterval(inviteTimer);
     db.close();
   });
   return server;
