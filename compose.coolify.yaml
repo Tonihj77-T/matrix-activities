@@ -19,8 +19,8 @@ services:
       VTT_UPSTREAM: http://vtt:8272
       SCRIBBL_URL: ${SCRIBBL_URL:-https://scribbl.tonihj77.de}
       SCRIBBL_UPSTREAM: http://scribble:8080
-      GAMENEST_URL: ${GAMENEST_URL:-}
-      GAMENEST_TOKEN: ${GAMENEST_TOKEN:-}
+      GAMENEST_URL: ${GAMENEST_URL:-https://gamenest.tonihj77.de}
+      GAMENEST_TOKEN: ${GAMENEST_TOKEN:?}
       PROVIDERS: ${PROVIDERS:-}
       CALL_URL: ${CALL_URL:-}
       CALL_ORIGINS: ${CALL_ORIGINS:-}
@@ -37,6 +37,7 @@ services:
     depends_on:
       - vtt
       - scribble
+      - gamenest
     cap_drop:
       - ALL
     security_opt:
@@ -66,6 +67,34 @@ services:
       - traefik.http.routers.activities-scribbl.tls.certresolver=letsencrypt
       - traefik.http.routers.activities-scribbl.service=activities-scribbl
       - traefik.http.services.activities-scribbl.loadbalancer.server.port=3002
+
+  gamenest:
+    build:
+      context: .
+      dockerfile: Dockerfile.gamenest
+    environment:
+      PORT: "39818"
+      GAMENEST_TOKEN: ${GAMENEST_TOKEN:?}
+    expose:
+      - "39818"
+    networks:
+      - coolify
+      - internal
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - "traefik.http.routers.activities-gamenest.rule=Host(`gamenest.tonihj77.de`)"
+      - traefik.http.routers.activities-gamenest.entrypoints=https
+      - traefik.http.routers.activities-gamenest.tls=true
+      - traefik.http.routers.activities-gamenest.tls.certresolver=letsencrypt
+      - traefik.http.routers.activities-gamenest.service=activities-gamenest
+      - traefik.http.services.activities-gamenest.loadbalancer.server.port=39818
 
   vtt:
     image: arnoldsmith86/virtualtabletop:latest

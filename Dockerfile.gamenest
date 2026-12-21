@@ -1,0 +1,14 @@
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+RUN apk add --no-cache git
+WORKDIR /app
+COPY scripts/gamenest.patch /tmp/gamenest.patch
+RUN git clone https://github.com/absswds/gamenest.git /app \
+ && git checkout --detach 8f3fa73cf803fcaeedd24434c89c3929f0040be5 \
+ && git apply /tmp/gamenest.patch \
+ && rm -rf /tmp/gamenest.patch .git \
+ && npm ci --omit=dev --ignore-scripts \
+ && chown -R node:node /app
+USER node
+ENV PORT=39818
+EXPOSE 39818
+CMD ["node", "server.js"]
