@@ -1,12 +1,32 @@
 <!doctype html>
 <html lang="de">
-  <meta charset="utf-8" /><meta
-    name="viewport"
-    content="width=device-width,initial-scale=1"
-  /><title>Matrix Activities</title
-  ><link rel="stylesheet" href="/style.css" />
-  <header><b>Matrix Activities</b><button id="lang">EN</button></header>
-  <aside role="alert"></aside>
-  <main></main>
-  <script src="/app.js"></script>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Matrix Activities</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <b>Matrix Activities</b>
+      <div class="header-controls">
+        <div id="layout-controls" class="btn-group" hidden></div>
+        <button id="lang" type="button">EN</button>
+      </div>
+    </header>
+    <aside role="alert"></aside>
+    <div id="workspace" class="workspace">
+      <div id="activity-pane" class="activity-pane">
+        <main></main>
+        <div id="external-stage" class="external-stage" hidden></div>
+      </div>
+      <section
+        id="call-pane"
+        class="call-pane"
+        hidden
+        aria-label="Call"
+      ></section>
+    </div>
+    <script src="/app.js"></script>
+  </body>
 </html>

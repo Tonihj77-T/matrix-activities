@@ -1,10 +1,20 @@
 import { WidgetApi } from "matrix-widget-api";
+
 const $ = (s) => document.querySelector(s),
   root = $("main"),
-  notice = $("aside");
+  notice = $("aside"),
+  workspace = $("#workspace"),
+  externalStage = $("#external-stage"),
+  callPane = $("#call-pane"),
+  layoutControls = $("#layout-controls");
+
 const params = new URLSearchParams(location.search),
   room = params.get("roomId") || "",
-  user = params.get("userId") || "";
+  user = params.get("userId") || "",
+  requestedCallUrl = params.get("callUrl") || "",
+  callModeParam =
+    params.get("mode") === "call" || location.pathname === "/call";
+
 function storage(key) {
   try {
     const value = window[key];
@@ -21,10 +31,13 @@ function storage(key) {
     };
   }
 }
+
 const prefs = storage("localStorage"),
   sessions = storage("sessionStorage");
+
 let de = (params.get("lang") || prefs.getItem("lang")) !== "en",
   T = (a, b) => (de ? a : b);
+
 $("#lang").textContent = de ? "EN" : "DE";
 document.documentElement.lang = de ? "de" : "en";
 $("#lang").onclick = () => {
@@ -35,6 +48,7 @@ $("#lang").onclick = () => {
     location.replace(url);
   } else location.reload();
 };
+
 const store = "session" + JSON.stringify([room, user]);
 let token = sessions.getItem(store),
   widget,
@@ -42,19 +56,30 @@ let token = sessions.getItem(store),
   current,
   selected,
   busy = false,
-  last = "";
+  last = "",
+  activeTableId = null,
+  inLobby = false,
+  categoryFilter = "all",
+  mountedExternal = { tableId: null, url: null, embeddable: false },
+  mountedCallUrl = null,
+  callVisible = callModeParam || Boolean(requestedCallUrl),
+  callLayout = prefs.getItem("callLayout") || "split";
+
 function el(tag, text, parent = root, cls = "") {
-  let e = document.createElement(tag);
-  e.className = cls;
-  e.textContent = text;
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = text;
   parent.append(e);
   return e;
 }
+
 function btn(label, fn, p = root, cls = "") {
-  let b = el("button", label, p, cls);
+  const b = el("button", label, p, cls);
+  b.type = "button";
   b.onclick = () => run(fn);
   return b;
 }
+
 async function run(fn) {
   if (busy) return;
   busy = true;
@@ -85,6 +110,10 @@ async function run(fn) {
           "Too many requests. Please wait.",
         ),
         400: T("Ungültiger Zug.", "Invalid move."),
+        502: T(
+          "Externer Spiele-Provider nicht erreichbar.",
+          "External game provider unreachable.",
+        ),
       }[e.status] ||
       T(
         "Verbindung fehlgeschlagen. Matrix und Netzwerk prüfen.",
@@ -95,8 +124,9 @@ async function run(fn) {
     busy = false;
   }
 }
+
 async function api(action, data = {}) {
-  let r = await fetch("/api/v1/" + action, {
+  const r = await fetch("/api/v1/" + action, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -108,18 +138,189 @@ async function api(action, data = {}) {
   if (!r.ok) throw { status: r.status };
   return r.json();
 }
+
+function clearExternalStage() {
+  mountedExternal = { tableId: null, url: null, embeddable: false };
+  externalStage.replaceChildren();
+  externalStage.hidden = true;
+}
+
+function resolveTrustedCallUrl() {
+  const allowedOrigins = current?.config?.callOrigins || [];
+  const candidate = requestedCallUrl || current?.config?.callUrl || "";
+  if (!candidate || !allowedOrigins.length) return null;
+  try {
+    const parsed = new URL(candidate);
+    if (
+      parsed.protocol === "https:" &&
+      allowedOrigins.includes(parsed.origin)
+    ) {
+      return parsed.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function updateCallPane() {
+  const trustedUrl = resolveTrustedCallUrl();
+  layoutControls.replaceChildren();
+  if (!trustedUrl) {
+    layoutControls.hidden = true;
+    callPane.hidden = true;
+    workspace.className = "workspace";
+    document.body.classList.remove("has-call");
+    return;
+  }
+
+  layoutControls.hidden = false;
+  const toggleBtn = el(
+    "button",
+    callVisible
+      ? T("Anruf ausblenden", "Hide call")
+      : T("Anruf einblenden", "Show call"),
+    layoutControls,
+    "compact" + (callVisible ? " active" : ""),
+  );
+  toggleBtn.type = "button";
+  toggleBtn.onclick = () => {
+    callVisible = !callVisible;
+    updateCallPane();
+  };
+
+  if (callVisible) {
+    for (const [mode, label] of [
+      ["split", T("Geteilt", "Split")],
+      ["activity", T("Spiel", "Activity")],
+      ["call", T("Anruf", "Call")],
+    ]) {
+      const b = el(
+        "button",
+        label,
+        layoutControls,
+        "compact" + (callLayout === mode ? " active" : ""),
+      );
+      b.type = "button";
+      b.onclick = () => {
+        callLayout = mode;
+        prefs.setItem("callLayout", mode);
+        updateCallPane();
+      };
+    }
+
+    document.body.classList.add("has-call");
+    workspace.className = "workspace call-active layout-" + callLayout;
+    callPane.hidden = false;
+
+    // Mount the call iframe ONCE so switching games/tables NEVER drops the call!
+    if (mountedCallUrl !== trustedUrl) {
+      mountedCallUrl = trustedUrl;
+      callPane.replaceChildren();
+      const bar = el("div", "", callPane, "call-pane-bar");
+      el("span", T("Matrix-Anruf (aktiv)", "Matrix Call (live)"), bar);
+      const pop = el("a", T("Neuer Tab", "New tab"), bar, "compact");
+      pop.href = trustedUrl;
+      pop.target = "_blank";
+      pop.rel = "noopener";
+      const iframe = document.createElement("iframe");
+      iframe.className = "call-frame";
+      iframe.src = trustedUrl;
+      iframe.allow = "camera; microphone; display-capture; fullscreen";
+      iframe.referrerPolicy = "no-referrer";
+      iframe.title = "Matrix Call";
+      callPane.append(iframe);
+    }
+  } else {
+    document.body.classList.remove("has-call");
+    workspace.className = "workspace";
+    callPane.hidden = true;
+  }
+}
+
+async function ensureExternalStage(t) {
+  if (!t?.remote?.started || !t.remote.canLaunch) {
+    clearExternalStage();
+    return;
+  }
+  if (mountedExternal.tableId === t.id && mountedExternal.url) {
+    externalStage.hidden = false;
+    return;
+  }
+  try {
+    const launch = await api("launch", { id: t.id });
+    mountedExternal = {
+      tableId: t.id,
+      url: launch.url,
+      embeddable: Boolean(launch.embeddable),
+    };
+    externalStage.replaceChildren();
+    externalStage.hidden = false;
+    const bar = el("div", "", externalStage, "external-stage-bar");
+    el("span", T("Externe Aktivität läuft", "External activity running"), bar);
+    const actions = el("div", "", bar, "btn-group");
+    const openLink = el(
+      "a",
+      T("In neuem Tab öffnen", "Open in new tab"),
+      actions,
+      "compact primary",
+    );
+    openLink.href = launch.url;
+    openLink.target = "_blank";
+    openLink.rel = "noopener";
+    if (launch.embeddable) {
+      const iframe = document.createElement("iframe");
+      iframe.className = "activity-frame";
+      iframe.src = launch.url;
+      iframe.sandbox =
+        "allow-scripts allow-same-origin allow-forms allow-popups";
+      iframe.referrerPolicy = "no-referrer";
+      iframe.title = "Activity";
+      const fsBtn = el(
+        "button",
+        T("Vollbild", "Fullscreen"),
+        actions,
+        "compact",
+      );
+      fsBtn.type = "button";
+      fsBtn.onclick = () => iframe.requestFullscreen?.().catch(() => null);
+      externalStage.append(iframe);
+    } else {
+      el(
+        "p",
+        T(
+          "Dieser Provider öffnet sich in einem eigenen Browser-Tab. Dein Anruf bleibt hier aktiv.",
+          "This provider opens in its own browser tab. Your call stays active here.",
+        ),
+        externalStage,
+      );
+    }
+  } catch (e) {
+    clearExternalStage();
+    notice.textContent = T(
+      "Start-Link konnte nicht abgerufen werden.",
+      "Could not fetch activity launch link.",
+    );
+  }
+}
+
 function reset() {
   token = null;
   sessions.removeItem(store);
   current = null;
+  activeTableId = null;
+  inLobby = false;
   last = "";
+  clearExternalStage();
   login();
 }
+
 async function enter(data) {
   token = data.token;
   sessions.setItem(store, token);
   await sync();
 }
+
 function login() {
   root.replaceChildren();
   el("h1", T("Gemeinsam spielen", "Play together"));
@@ -188,82 +389,223 @@ function login() {
     },
   );
 }
+
 async function sync(action = "status", extra = {}) {
   const t = current?.table;
-  const result = await api(action, {
-    id: t?.id,
-    revision: t?.revision,
+  const payload = {
+    id: extra.id ?? (inLobby ? undefined : activeTableId || t?.id),
+    revision: extra.revision ?? t?.revision,
+    ...(inLobby && action === "status" ? { lobby: true } : {}),
     ...extra,
-  });
-  const key = JSON.stringify(result);
+  };
+  const result = await api(action, payload);
+  if (action === "create" || action === "join") {
+    inLobby = false;
+    activeTableId = result.table?.id || null;
+  } else if (action === "close" || action === "leave") {
+    if (!result.table || (result.table.left || []).includes(result.user)) {
+      inLobby = true;
+      activeTableId = null;
+    }
+  } else if (result.table && !inLobby) {
+    activeTableId = result.table.id;
+  }
+
+  const key = JSON.stringify({ result, inLobby, categoryFilter });
   if (last !== key) {
     selected = null;
     current = result;
     last = key;
+    updateCallPane();
     draw();
   }
 }
+
+function categoryLabel(cat) {
+  return (
+    {
+      all: T("Alle", "All"),
+      board: T("Brettspiel", "Board"),
+      cards: T("Karten", "Cards"),
+      tabletop: T("Tabletop", "Tabletop"),
+      drawing: T("Zeichnen", "Drawing"),
+      party: T("Party", "Party"),
+      sandbox: T("Sandbox", "Sandbox"),
+    }[cat] || cat
+  );
+}
+
 function draw() {
   root.replaceChildren();
-  const { user, room, catalog, table: t } = current;
+  const { user, room, catalog, tables = [], table: t } = current;
   el("small", user + " · " + room);
-  if (!t) {
+
+  if (!t || inLobby) {
+    clearExternalStage();
     el("h1", T("Spiel auswählen", "Pick a game"));
-    el(
-      "p",
-      T(
-        "Noch kein Tisch geöffnet. Wähle ein Spiel und lade den Raum ein.",
-        "No active table. Pick a game and invite your room.",
-      ),
-    );
-    const grid = el("section", "");
-    for (const {
-      id,
-      title,
-      min,
-      max,
-      category,
-      provider,
-      duration,
-    } of catalog) {
+
+    if (tables.length > 0) {
+      el(
+        "h2",
+        T("Aktive Tische im Raum", "Active tables in this room") +
+          " (" +
+          tables.length +
+          ")",
+      );
+      const list = el("div", "", root, "tables-list");
+      for (const item of tables) {
+        const meta = catalog.find((g) => g.id === item.game);
+        const card = el(
+          "div",
+          "",
+          list,
+          "table-card" + (item.joined ? " joined" : ""),
+        );
+        const info = el("div", "", card);
+        const titleEl = el(
+          "strong",
+          meta ? T(meta.title.de, meta.title.en) : item.game,
+          info,
+        );
+        el(
+          "span",
+          item.finished
+            ? T("Beendet", "Finished")
+            : item.started
+              ? T("Läuft", "Live")
+              : T("Offen", "Open"),
+          titleEl,
+          "badge" + (item.started && !item.finished ? " live" : ""),
+        );
+        el(
+          "small",
+          item.activePlayers.length +
+            (meta ? " / " + meta.max : "") +
+            T(" aktiv", " active") +
+            " · Host: " +
+            item.host,
+          info,
+        );
+        const actions = el("div", "", card, "btn-group");
+        btn(
+          item.joined ? T("Öffnen", "Open") : T("Ansehen", "View"),
+          () => {
+            inLobby = false;
+            activeTableId = item.id;
+            return sync("status", { id: item.id });
+          },
+          actions,
+          item.joined ? "primary compact" : "compact",
+        );
+        if (
+          !item.joined &&
+          (!item.started || (meta?.kind === "remote" && meta?.lateJoin)) &&
+          (!meta || item.players.length < meta.max)
+        ) {
+          btn(
+            T("Beitreten", "Join"),
+            () =>
+              sync("join", {
+                id: item.id,
+                revision: item.revision,
+              }),
+            actions,
+            "primary compact",
+          );
+        }
+      }
+    }
+
+    el("h2", T("Neues Spiel starten", "Start a new activity"));
+    const cats = ["all", ...new Set(catalog.map((g) => g.category))];
+    if (cats.length > 2) {
+      const bar = el("div", "", root, "filters");
+      for (const c of cats) {
+        const fb = el(
+          "button",
+          categoryLabel(c),
+          bar,
+          "compact" + (categoryFilter === c ? " active" : ""),
+        );
+        fb.type = "button";
+        fb.onclick = () => {
+          categoryFilter = c;
+          last = "";
+          draw();
+        };
+      }
+    }
+
+    const grid = el("section", "", root, "catalog");
+    for (const g of catalog) {
+      if (categoryFilter !== "all" && g.category !== categoryFilter) continue;
       const b = btn(
-        T(title.de, title.en),
-        () => sync("create", { game: id }),
+        T(g.title.de, g.title.en),
+        () => sync("create", { game: g.id }),
         grid,
       );
       el(
         "small",
-        (min === max ? String(min) : min + "–" + max) +
+        (g.min === g.max ? String(g.min) : g.min + "–" + g.max) +
           T(" Personen", " players") +
           " · " +
-          (category === "cards"
-            ? T("Private Karten", "Private cards")
-            : T("Brettspiel", "Board game")) +
+          categoryLabel(g.category) +
           " · " +
-          provider +
-          (duration ? " · " + duration : ""),
+          g.provider +
+          (g.duration ? " · " + g.duration : ""),
         b,
       );
     }
   } else {
+    const leftSet = new Set(t.left || []);
     const i = t.players.indexOf(user),
+      activeSeat = i >= 0 && !leftSet.has(user),
       s = t.state,
-      { max, min, title, renderer } = catalog.find((g) => g.id === t.game);
-    el("h1", T(title.de, title.en));
-    t.players.forEach((p, j) =>
-      el(
-        "div",
-        j +
-          1 +
-          ". " +
-          p +
-          (j === i ? T(" (du)", " (you)") : "") +
-          (s?.handSizes ? " · " + s.handSizes[j] : ""),
-        root,
-        "p" + j,
-      ),
+      meta = catalog.find((g) => g.id === t.game),
+      { max, min, title, renderer, kind, lateJoin } = meta,
+      isHost = (t.host || t.players[0]) === user;
+
+    const topRow = el("div", "", root, "row");
+    el("h1", T(title.de, title.en), topRow);
+    btn(
+      T("Zur Lobby", "Back to lobby") +
+        (tables.length > 1 ? " (" + tables.length + ")" : ""),
+      () => {
+        inLobby = true;
+        activeTableId = null;
+        clearExternalStage();
+        return sync("status", { lobby: true });
+      },
+      topRow,
+      "compact",
     );
-    if (!s) {
+
+    t.players.forEach((p, j) => {
+      const hasLeft = leftSet.has(p);
+      const line = el(
+        "div",
+        j + 1 + ". " + p + (j === i ? T(" (du)", " (you)") : ""),
+        root,
+        "p" + (j % 4),
+      );
+      if (p === (t.host || t.players[0])) el("span", "Host", line, "badge");
+      if (hasLeft) el("span", T("verlassen", "left"), line, "badge left");
+      if (s?.handSizes && s.handSizes[j] !== undefined)
+        el("span", String(s.handSizes[j]), line, "badge");
+    });
+
+    if (kind === "remote" && t.remote?.started) {
+      if (activeSeat) {
+        ensureExternalStage(t);
+      } else {
+        clearExternalStage();
+        el("p", T("Externe Partie läuft.", "External activity is live."));
+        if (lateJoin && t.players.length < max) {
+          btn(T("Beitreten", "Join"), () => sync("join"), root, "primary");
+        }
+      }
+    } else if (!s) {
+      clearExternalStage();
       el(
         "p",
         t.started
@@ -272,7 +614,7 @@ function draw() {
       );
       if (i < 0 && !t.started && t.players.length < max)
         btn(T("Beitreten", "Join"), () => sync("join"), root, "primary");
-      if (i === 0 && t.players.length >= min)
+      if (isHost && t.players.length >= min)
         btn(T("Starten", "Start"), () => sync("start"), root, "primary");
       if (current.canAnnounce)
         btn(T("Im Raum ankündigen", "Announce in room"), async () => {
@@ -306,7 +648,7 @@ function draw() {
             else throw e;
           }
         });
-      if (i >= 0) {
+      if (activeSeat) {
         const link = new URL("/", location.origin);
         link.searchParams.set("roomId", room);
         btn(T("Raumlink kopieren", "Copy room link"), async () => {
@@ -315,15 +657,19 @@ function draw() {
         });
       }
     } else {
-      const turn = s.currentPlayer === i && s.winner === null;
+      clearExternalStage();
+      const turn = activeSeat && s.currentPlayer === i && s.winner === null;
       el(
         "h3",
         s.winner !== null
-          ? s.loser != null
-            ? T("Joker bei ", "Joker held by ") + t.players[s.loser]
-            : s.winner === -1
-              ? T("Unentschieden", "Draw")
-              : T("Gewonnen hat ", "Winner ") + t.players[s.winner]
+          ? s.forfeit
+            ? T("Gewonnen durch Aufgabe: ", "Won by forfeit: ") +
+              t.players[s.winner]
+            : s.loser != null
+              ? T("Joker bei ", "Joker held by ") + t.players[s.loser]
+              : s.winner === -1
+                ? T("Unentschieden", "Draw")
+                : T("Gewonnen hat ", "Winner ") + t.players[s.winner]
           : turn
             ? T("Du bist dran", "Your turn")
             : T("Am Zug – ", "Turn – ") + t.players[s.currentPlayer],
@@ -391,7 +737,7 @@ function draw() {
             root,
             "card " + (["h", "d"].includes(c.suit) ? "red" : ""),
           );
-        if (turn) {
+        if (turn && s.target >= 0) {
           el("p", T("Ziehe bei ", "Draw from ") + t.players[s.target]);
           for (
             let cardIndex = 0;
@@ -401,12 +747,9 @@ function draw() {
             btn("? " + (cardIndex + 1), () => sync("move", { cardIndex }));
         }
       } else {
-        const grid = el(
-          "div",
-          "",
-          root,
-          "board " + renderer + " cols-" + s.board[0].length,
-        );
+        const cols = s.board[0].length;
+        const grid = el("div", "", root, "board " + renderer + " cols-" + cols);
+        grid.style.setProperty("--cols", String(cols));
         const match = (a, b) => a && b && a.row === b.row && a.col === b.col;
         s.board.forEach((line, row) =>
           line.forEach((v, col) => {
@@ -422,12 +765,18 @@ function draw() {
                   : match(m, pos),
             );
             const legal = choices.length > 0;
-            const b = btn(
+            const pieceSymbol =
               v == null
                 ? ""
-                : ch
-                  ? { P: "♟", K: "♚", Q: "♛", N: "♞", R: "♜", B: "♝" }[v.type]
-                  : "●",
+                : renderer === "draughts"
+                  ? v.type === "K"
+                    ? "♛"
+                    : "●"
+                  : ch
+                    ? { P: "♟", K: "♚", Q: "♛", N: "♞", R: "♜", B: "♝" }[v.type]
+                    : "●";
+            const b = btn(
+              pieceSymbol,
               () => {
                 if (ch && !legal) {
                   selected = match(selected, pos) ? null : pos;
@@ -469,23 +818,50 @@ function draw() {
         if (s.scores) el("p", s.scores[0] + " – " + s.scores[1]);
       }
     }
-    btn(
-      i > 0 ? T("Verlassen", "Leave") : T("Tisch schließen", "Close table"),
-      () => {
-        if (
-          !s ||
-          s.winner !== null ||
-          confirm(
-            T(
-              "Damit endet die Partie für alle. Fortfahren?",
-              "End the game for everyone?",
-            ),
+
+    const ctrlRow = el("p", "", root, "row");
+    if (activeSeat) {
+      btn(
+        T("Verlassen", "Leave"),
+        () => {
+          const activeCount = t.players.filter((p) => !leftSet.has(p)).length;
+          const isTwoPlayerLive =
+            kind === "local" && s && s.winner === null && activeCount === 2;
+          const msg = isTwoPlayerLive
+            ? T(
+                "Wenn du verlässt, gewinnt die Gegenseite durch Aufgabe. Fortfahren?",
+                "Leaving forfeits the match to your opponent. Continue?",
+              )
+            : T(
+                "Tisch verlassen? Andere Teilnehmer können weiterspielen.",
+                "Leave this table? Other participants can continue playing.",
+              );
+          if (!s || s.winner !== null || confirm(msg)) return sync("leave");
+        },
+        ctrlRow,
+      );
+    }
+    if (isHost) {
+      btn(
+        T("Tisch schließen", "Close table"),
+        () => {
+          if (
+            (!s && !t.remote?.started) ||
+            s?.winner !== null ||
+            confirm(
+              T(
+                "Tisch für alle schließen? Laufende Partie wird beendet.",
+                "Close table for everyone? The active game will end.",
+              ),
+            )
           )
-        )
-          return sync(i > 0 ? "leave" : "close");
-      },
-    );
+            return sync("close");
+        },
+        ctrlRow,
+      );
+    }
   }
+
   const footer = el("p", "", root, "row");
   if (widget)
     btn(
@@ -508,7 +884,9 @@ function draw() {
     footer,
   );
 }
+
 if (window.parent !== window && params.get("widgetId")) {
+  document.body.classList.add("widget-mode");
   const host = new URL(
     location.ancestorOrigins?.[0] ||
       document.referrer ||
@@ -522,6 +900,7 @@ if (window.parent !== window && params.get("widgetId")) {
   widget = new WidgetApi(params.get("widgetId"), parentOrigin);
   widget.start();
 }
+
 if (location.hash) {
   const code = location.hash.slice(1);
   history.replaceState(null, "", "/");
@@ -529,6 +908,7 @@ if (location.hash) {
   run(async () => enter(await api("redeem", { code })));
 } else if (token) run(() => sync());
 else login();
+
 setInterval(() => {
   if (token && !document.hidden) run(() => sync());
 }, 2500);
