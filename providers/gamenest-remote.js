@@ -1,82 +1,5 @@
-// Full GameNest remote provider adapter.
-// Connects to a dedicated GameNest HTTPS instance so all games hosted on it
-// are exposed through Matrix Activities without copying individual rule modules.
+// HTTPS adapter for GameNest deployments with the room API.
 const { randomBytes } = require("node:crypto");
-
-const DEFAULT_GAMES = [
-  {
-    id: "gn-chess",
-    remoteId: "chess",
-    title: { de: "GameNest: Schach", en: "GameNest: Chess" },
-    min: 2,
-    max: 2,
-    category: "board",
-    duration: "20 min",
-  },
-  {
-    id: "gn-reversi",
-    remoteId: "reversi",
-    title: { de: "GameNest: Reversi", en: "GameNest: Reversi" },
-    min: 2,
-    max: 2,
-    category: "board",
-    duration: "15 min",
-  },
-  {
-    id: "gn-connect4",
-    remoteId: "connect4",
-    title: { de: "GameNest: Vier gewinnt", en: "GameNest: Connect Four" },
-    min: 2,
-    max: 2,
-    category: "board",
-    duration: "10 min",
-  },
-  {
-    id: "gn-checkers",
-    remoteId: "checkers",
-    title: { de: "GameNest: Dame", en: "GameNest: Checkers" },
-    min: 2,
-    max: 2,
-    category: "board",
-    duration: "15 min",
-  },
-  {
-    id: "gn-gomoku",
-    remoteId: "gomoku",
-    title: { de: "GameNest: Gomoku", en: "GameNest: Gomoku" },
-    min: 2,
-    max: 2,
-    category: "board",
-    duration: "15 min",
-  },
-  {
-    id: "gn-oldmaid",
-    remoteId: "oldmaid",
-    title: { de: "GameNest: Old Maid", en: "GameNest: Old Maid" },
-    min: 2,
-    max: 6,
-    category: "cards",
-    duration: "10 min",
-  },
-  {
-    id: "gn-go",
-    remoteId: "go",
-    title: { de: "GameNest: Go", en: "GameNest: Go" },
-    min: 2,
-    max: 2,
-    category: "board",
-    duration: "30 min",
-  },
-  {
-    id: "gn-ludo",
-    remoteId: "ludo",
-    title: { de: "GameNest: Mensch ärgere dich nicht", en: "GameNest: Ludo" },
-    min: 2,
-    max: 4,
-    category: "board",
-    duration: "20 min",
-  },
-];
 
 function sanitizeId(raw, prefix) {
   const clean = String(raw || "")
@@ -105,16 +28,23 @@ function createGameNestProvider(config, request = fetch) {
   const token = config.token || "";
   const version = config.version || "remote-1";
 
-  function toEntry(g) {
+  function toEntry(g, discovered = false) {
+    const raw = g.remoteId || g.slug || g.id || g.name;
+    if (typeof raw !== "string" || !raw.trim())
+      throw Error("Missing GameNest game id");
+    const prefixed = prefix && g.id?.startsWith(prefix + "-");
     const gameId =
-      g.id && /^[a-z][a-z0-9-]{0,47}$/.test(g.id)
+      (!discovered || prefixed) && g.id && /^[a-z][a-z0-9-]{0,47}$/.test(g.id)
         ? g.id
-        : sanitizeId(g.remoteId || g.slug || g.name, prefix);
-    if (!gameId) return null;
+        : sanitizeId(g.id || raw, prefix);
+    if (!gameId) throw Error("Invalid GameNest game id");
     const label = g.title?.en || g.name || g.remoteId || gameId;
     return {
       id: gameId,
-      remoteId: g.remoteId || g.slug || gameId.replace(/^gn-/, ""),
+      remoteId:
+        g.remoteId ||
+        g.slug ||
+        (prefixed ? g.id.slice(prefix.length + 1) : raw),
       title: {
         de: g.title?.de || "GameNest: " + label,
         en: g.title?.en || "GameNest: " + label,
@@ -132,15 +62,8 @@ function createGameNestProvider(config, request = fetch) {
     };
   }
 
-  let entries = (
-    Array.isArray(config.games) && config.games.length
-      ? config.games
-      : DEFAULT_GAMES
-  )
-    .map(toEntry)
-    .filter(Boolean);
-
-  const remoteIdMap = new Map(entries.map((e) => [e.id, e.remoteId]));
+  let entries = (config.games ?? []).map((g) => toEntry(g));
+  let remoteIdMap = new Map(entries.map((e) => [e.id, e.remoteId]));
 
   function authHeaders() {
     const headers = { Accept: "application/json" };
@@ -169,60 +92,50 @@ function createGameNestProvider(config, request = fetch) {
         redirect: "error",
         signal: AbortSignal.timeout(5000),
       });
-      if (!res.ok) return entries;
+      if (!res.ok) throw Error("GameNest catalog unavailable");
       const payload = await res.json();
       const list = Array.isArray(payload) ? payload : payload?.games;
-      if (!Array.isArray(list) || !list.length) return entries;
-      const discovered = list.map(toEntry).filter(Boolean);
-      if (discovered.length) {
-        for (const e of discovered) remoteIdMap.set(e.id, e.remoteId);
-        return discovered;
-      }
-      return entries;
+      if (!Array.isArray(list) || !list.length)
+        throw Error("Invalid GameNest catalog");
+      return list.map((g) => toEntry(g, true));
+    },
+    acceptCatalog(games) {
+      entries = games;
+      remoteIdMap = new Map(entries.map((e) => [e.id, e.remoteId]));
     },
     async health() {
-      const res = await request(baseUrl + "/health", {
-        headers: authHeaders(),
-        redirect: "error",
-        signal: AbortSignal.timeout(4000),
-      }).catch(() =>
-        request(baseUrl + "/", {
-          redirect: "error",
-          signal: AbortSignal.timeout(4000),
-        }),
-      );
-      return { ready: Boolean(res?.ok), version };
+      const games = await this.discoverGames().catch(() => []);
+      return { ready: games.length > 0, version };
     },
     async createSession({ gameId, hostUser }) {
       const remoteGame = remoteIdMap.get(gameId) || gameId;
-      const fallbackSlug = "mx-" + randomBytes(16).toString("base64url");
-      try {
-        const res = await request(baseUrl + "/api/rooms", {
-          method: "POST",
-          headers: { ...authHeaders(), "Content-Type": "application/json" },
-          body: JSON.stringify({
-            game: remoteGame,
-            private: true,
-            roomCode: fallbackSlug,
-            host: hostUser,
-          }),
-          redirect: "error",
-          signal: AbortSignal.timeout(6000),
-        });
-        if (res.ok) {
-          const data = await res.json().catch(() => ({}));
-          const externalId = String(
-            data.roomId || data.code || data.id || fallbackSlug,
-          );
-          return {
-            externalId,
-            meta: { remoteGame, password: data.password || null },
-          };
-        }
-      } catch {
-        // Fall back to deterministic private slug if server uses URL-created rooms.
-      }
-      return { externalId: fallbackSlug, meta: { remoteGame } };
+      const requestedCode = "mx-" + randomBytes(16).toString("base64url");
+      const res = await request(baseUrl + "/api/rooms", {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          game: remoteGame,
+          private: true,
+          roomCode: requestedCode,
+          host: hostUser,
+        }),
+        redirect: "error",
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) throw Error("GameNest room creation failed");
+      const data = await res.json();
+      const code = data?.roomId ?? data?.code ?? data?.id;
+      if (
+        !(typeof code === "string" || Number.isSafeInteger(code)) ||
+        !String(code).trim() ||
+        data.private === false ||
+        data.isPrivate === false
+      )
+        throw Error("Invalid GameNest room response");
+      return {
+        externalId: String(code),
+        meta: { remoteGame, password: data.password || null },
+      };
     },
     async issueLaunch({ externalId, gameId, userId, displayName, meta }) {
       const remoteGame = meta?.remoteGame || remoteIdMap.get(gameId) || gameId;

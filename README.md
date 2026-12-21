@@ -30,7 +30,7 @@ Für lokale GameNest-Module legt `providers/approved.json` die Git-Revision und 
 
 | Typ | Konfiguration | Funktion |
 | --- | --- | --- |
-| **GameNest (vollständig)** | `GAMENEST_URL` (+ optional `GAMENEST_TOKEN`) | Fragt den vollständigen Spielekatalog einer GameNest-Instanz dynamisch über `/api/games` ab, erzeugt private Räume und liefert direkte Start-URLs. |
+| **GameNest mit HTTP-Adapter** | `GAMENEST_URL` (+ optional `GAMENEST_TOKEN`) | Erfordert `GET /api/games`, `POST /api/rooms` mit bestätigter Raum-ID und Beitritt über `?game=…&room=…`. Die oben verwendete GameNest-Revision erstellt Räume per WebSocket und bietet diese HTTP-Schnittstelle von Haus aus nicht an. |
 | **VirtualTabletop (VTT)** | `VTT_URL` | Erzeugt nicht erratbare 128-Bit-Private-Rooms für beliebige Brett- und Kartenspiele auf einer VirtualTabletop-Instanz, inklusive Late-Join. |
 | **Scribble.rs** | `SCRIBBL_URL` | Erzeugt private Zeichen- und Ratelobbys (`public=false`) für Deutsch und Englisch (2–24 Personen) mit Late-Join. |
 | **Offenes HTTP-Protokoll** | `PROVIDERS='[{"type":"http","id":"...","url":"https://...","token":"..."}]'` | Bindet beliebige eigene Spieleplattformen über JSON-REST (`/v1/health`, `/v1/games`, `/v1/sessions`, `/launch`, `/revoke`, `/reconcile`) an. |

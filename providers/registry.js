@@ -155,7 +155,11 @@ function registry(providers) {
         validatedGames.get(provider.id) ??
         provider.listGames();
       valid(
-        Array.isArray(games) && games.length > 0 && games.length <= 500,
+        Array.isArray(games) &&
+          (games.length > 0 ||
+            (provider.kind === "remote" &&
+              typeof provider.discoverGames === "function")) &&
+          games.length <= 500,
         "invalid catalog for " + provider.id,
       );
       for (const raw of games) {
@@ -190,6 +194,7 @@ function registry(providers) {
           if (Array.isArray(discovered) && discovered.length > 0) {
             // Validate each provider update atomically so one bad provider cannot poison others.
             rebuild(new Map([[provider.id, discovered]]));
+            provider.acceptCatalog?.(discovered);
           }
         } catch {
           // Keep last validated catalog if remote discovery fails or is malformed.

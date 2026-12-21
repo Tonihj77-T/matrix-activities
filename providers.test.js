@@ -207,3 +207,36 @@ test("loader rejects non-HTTPS provider URLs and malformed PROVIDERS JSON", () =
     }),
   );
 });
+
+test("GameNest isolates local IDs, retains validated mappings and requires confirmed rooms", async () => {
+  let games = [{ id: "chess", remoteId: "standard" }],
+    response = () => Response.json({ roomId: "abc" });
+  const reg = registry(
+    loadProviders(
+      { GAMENEST_URL: "https://games.example.org" },
+      async (url, o) => {
+        if (url.endsWith("/api/games")) return Response.json(games);
+        assert.equal(JSON.parse(o.body).game, "standard");
+        return response();
+      },
+    ),
+  );
+  assert.equal(reg.get("gn-chess"), undefined);
+  await reg.refresh();
+  assert.equal(reg.get("chess").entry.kind, "local");
+  const gn = reg.get("gn-chess").provider;
+  games = [{ id: "chess", remoteId: "bad" }, { id: "chess" }];
+  await reg.refresh();
+  const start = () =>
+    gn.createSession({ gameId: "gn-chess", hostUser: "@a:test" });
+  assert.equal((await start()).externalId, "abc");
+  for (response of [
+    () => new Response(null, { status: 403 }),
+    () => Response.json({}),
+    () => Response.json({ roomId: "abc", private: false }),
+    () => {
+      throw Error("offline");
+    },
+  ])
+    await assert.rejects(start);
+});
