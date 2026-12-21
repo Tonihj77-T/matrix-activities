@@ -78,6 +78,7 @@ function normalizeGame(game, provider) {
     provider: provider.id,
     version: provider.version,
     kind: provider.kind,
+    pieces: !remote && renderer === "draughts" ? game.pieces || null : null,
     duration: typeof game.duration === "string" ? game.duration : null,
     embeddable: remote
       ? game.embeddable !== undefined

@@ -1,0 +1,31 @@
+{
+  "revision": "8f3fa73cf803fcaeedd24434c89c3929f0040be5",
+  "games": {
+    "connect4": {
+      "de": "Vier in einer Reihe",
+      "en": "Four in a row",
+      "renderer": "drop"
+    },
+    "reversi": { "de": "Reversi", "renderer": "grid" },
+    "chess": { "de": "Schach", "renderer": "chess" },
+    "oldmaid": {
+      "de": "Jokerjagd",
+      "renderer": "pairs",
+      "category": "cards",
+      "patched": true
+    },
+    "chinesechess": {
+      "de": "Xiangqi",
+      "renderer": "draughts",
+      "pieces": {
+        "K": "將",
+        "A": "士",
+        "E": "象",
+        "R": "車",
+        "H": "馬",
+        "C": "炮",
+        "P": "卒"
+      }
+    }
+  }
+}

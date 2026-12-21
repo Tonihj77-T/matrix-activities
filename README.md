@@ -15,11 +15,14 @@ Matrix Activities nutzt eine versionierte Provider-Schnittstelle (`providers/reg
 | Wilde Acht | 2–8 | Karten (privat) | Crazy Eights, Farbwahl, automatische Ansage der letzten Karte |
 | Jokerjagd | 2–6 | Karten (privat) | GameNest Old Maid, verdecktes Ziehen |
 | Schach | 2 | Brettspiel | GameNest mit chess.js, einschließlich Umwandlung |
+| Xiangqi | 2 | Brettspiel | GameNest Chinese Chess, 9 × 10 |
 | Dame | 2 | Brettspiel | Built-in Draughts mit Schlagzwang, Mehrfachsprung und Dame |
 | Reversi | 2 | Brettspiel | GameNest, 8 x 8 |
 | Vier in einer Reihe | 2 | Brettspiel | GameNest, 7 x 6 |
 | Fünf in einer Reihe (Gomoku) | 2 | Brettspiel | Built-in, 11 x 11 |
 | Tic-Tac-Toe | 2 | Brettspiel | Built-in, 3 x 3 |
+
+Für lokale GameNest-Module legt `providers/approved.json` die Git-Revision und die freigegebenen Spiele fest. `npm run import:gamenest -- /pfad/zu/GameNest` übernimmt Regeln und Katalogdaten aus dieser Revision. Mit `--check` prüft derselbe Befehl die Dateien ohne Änderungen. Die angepassten Regeln für Jokerjagd bleiben beim Import und beim Vergleich ausgenommen.
 
 ### Externe Spiele-Provider (ohne Codeänderungen einbindbar)
 

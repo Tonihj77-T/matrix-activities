@@ -1,26 +1,61 @@
 [
   {
     "id": "connect4",
-    "title": { "de": "Vier in einer Reihe", "en": "Four in a row" },
-    "renderer": "drop",
-    "category": "board"
+    "title": {
+      "de": "Vier in einer Reihe",
+      "en": "Four in a row"
+    },
+    "duration": "~5 min",
+    "category": "board",
+    "renderer": "drop"
   },
   {
     "id": "reversi",
-    "title": { "de": "Reversi", "en": "Reversi" },
-    "renderer": "grid",
-    "category": "board"
+    "title": {
+      "de": "Reversi",
+      "en": "Reversi"
+    },
+    "duration": "~10 min",
+    "category": "board",
+    "renderer": "grid"
   },
   {
     "id": "chess",
-    "title": { "de": "Schach", "en": "Chess" },
-    "renderer": "chess",
-    "category": "board"
+    "title": {
+      "de": "Schach",
+      "en": "Chess"
+    },
+    "duration": "~15 min",
+    "category": "board",
+    "renderer": "chess"
   },
   {
     "id": "oldmaid",
-    "title": { "de": "Jokerjagd", "en": "Old Maid" },
-    "renderer": "pairs",
-    "category": "cards"
+    "title": {
+      "de": "Jokerjagd",
+      "en": "Old Maid"
+    },
+    "duration": "~15 min",
+    "category": "cards",
+    "renderer": "pairs"
+  },
+  {
+    "id": "chinesechess",
+    "title": {
+      "de": "Xiangqi",
+      "en": "Chinese Chess"
+    },
+    "duration": "~20 min",
+    "category": "board",
+    "renderer": "draughts",
+    "pieces": {
+      "K": "將",
+      "A": "士",
+      "E": "象",
+      "R": "車",
+      "H": "馬",
+      "C": "炮",
+      "P": "卒"
+    }
   }
 ]

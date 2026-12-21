@@ -806,9 +806,7 @@ function draw() {
               v == null
                 ? ""
                 : renderer === "draughts"
-                  ? v.type === "K"
-                    ? "♛"
-                    : "●"
+                  ? (meta.pieces?.[v.type] ?? (v.type === "K" ? "♛" : "●"))
                   : ch
                     ? { P: "♟", K: "♚", Q: "♛", N: "♞", R: "♜", B: "♝" }[v.type]
                     : "●";

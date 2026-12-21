@@ -32,6 +32,16 @@ for (const { id: game } of catalog)
       }
       a.notEqual(t.state.winner, null);
     }
+    if (game === "chinesechess") {
+      for (const [seat, user] of ["a", "b"].entries()) {
+        const { legalMoves } = view(t, user).state;
+        a.ok(legalMoves.length > 0);
+        const { from, to } = legalMoves[0];
+        play({ from, ...to });
+        a.equal(t.state.board[to.row][to.col].side, seat);
+        a.equal(view(t, user).state.legalMoves.length, 0);
+      }
+    }
     if (game === "connect4") {
       for (const col of [0, 1, 0, 1, 0, 1, 0]) play({ col });
       a.equal(t.state.winner, 0);

@@ -55,7 +55,13 @@ function adapt(id, version, manifest, load) {
           break;
         case "chess":
         case "draughts":
-          move = { from, to: { row, col }, promote };
+          if (![from?.row, from?.col, row, col].every(Number.isInteger))
+            return false;
+          move = {
+            from: { row: from.row, col: from.col },
+            to: { row, col },
+            promote,
+          };
           break;
         case "grid":
           if (
@@ -145,6 +151,15 @@ function adapt(id, version, manifest, load) {
         };
       }
       const { moveHistory, ...safe } = engine.playerView(state, seat);
+      if (renderer === "draughts")
+        safe.legalMoves = safe.legalMoves.map((m) =>
+          m.from
+            ? m
+            : {
+                from: { row: m.fromRow, col: m.fromCol },
+                to: { row: m.toRow, col: m.toCol },
+              },
+        );
       if (state.forfeit) safe.forfeit = true;
       return safe;
     },
@@ -153,7 +168,7 @@ function adapt(id, version, manifest, load) {
 module.exports = [
   adapt(
     "gamenest",
-    "8f3fa73cf803fcaeedd24434c89c3929f0040be5",
+    require("./approved.json").revision,
     require("./gamenest.json"),
     (id) => require("../vendor/" + id),
   ),
