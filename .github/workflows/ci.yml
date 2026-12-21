@@ -15,9 +15,10 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=high
-      - run: npx prettier --check '*.js' '*.cjs' 'providers/**/*.js' 'providers/**/*.json' public/index.html public/style.css
+      - run: npx prettier --check '*.js' '*.cjs' 'scripts/*.cjs' 'providers/**/*.js' 'providers/**/*.json' public/index.html public/style.css
       - run: npm test
       - run: node load.cjs
+      - run: CHROMIUM="$(command -v google-chrome)" ./scripts/gamenest-ci.sh
       - run: CHROMIUM="$(command -v google-chrome)" ./integration.sh
       - run: docker compose --env-file .env.example up --build --wait --wait-timeout 120
       - run: curl --fail http://127.0.0.1:13000/widget && curl --fail http://127.0.0.1:13000/call && curl --fail http://127.0.0.1:13000/health
