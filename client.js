@@ -65,6 +65,7 @@ let token = sessions.getItem(store),
   activeTableId = null,
   inLobby = false,
   categoryFilter = "all",
+  catalogSearch = "",
   mountedExternal = { tableId: null, url: null, embeddable: false },
   pendingExternalTableId = null,
   externalReqId = 0,
@@ -579,6 +580,14 @@ function draw() {
       }
     }
 
+    const search = el("input");
+    search.type = "search";
+    search.placeholder = T(
+      "Spiel oder Anbieter suchen",
+      "Search games or providers",
+    );
+    search.setAttribute("aria-label", search.placeholder);
+    search.value = catalogSearch;
     const grid = el("section", "", root, "catalog");
     for (const g of catalog) {
       if (categoryFilter !== "all" && g.category !== categoryFilter) continue;
@@ -587,6 +596,9 @@ function draw() {
         () => sync("create", { game: g.id }),
         grid,
       );
+      b.dataset.search = [g.id, g.title.de, g.title.en, g.provider]
+        .join(" ")
+        .toLowerCase();
       el(
         "small",
         (g.min === g.max ? String(g.min) : g.min + "–" + g.max) +
@@ -599,6 +611,21 @@ function draw() {
         b,
       );
     }
+    const empty = el(
+      "p",
+      T("Keine Treffer in dieser Kategorie.", "No matches in this category."),
+    );
+    empty.setAttribute("role", "status");
+    search.oninput = () => {
+      catalogSearch = search.value;
+      const terms = catalogSearch.trim().toLowerCase().split(/\s+/);
+      for (const entry of grid.children)
+        entry.hidden = !terms.every((term) =>
+          entry.dataset.search.includes(term),
+        );
+      empty.hidden = !!grid.querySelector("button:not([hidden])");
+    };
+    search.oninput();
   } else {
     const leftSet = new Set(t.left || []);
     const i = t.players.indexOf(user),

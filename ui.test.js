@@ -138,6 +138,17 @@ test(
     await page.locator("iframe.call-frame").waitFor();
     assert.equal(callLoads, 1);
 
+    const search = page.getByRole("searchbox");
+    await search.fill("gamenest chinese chess");
+    assert.equal(await page.locator(".catalog button:visible").count(), 1);
+    await page.getByText("Xiangqi").waitFor({ timeout: 2000 });
+    await search.fill("doesnotexist");
+    await page
+      .getByText("Keine Treffer in dieser Kategorie.")
+      .waitFor({ timeout: 2000 });
+    await search.fill("");
+    assert.equal(callLoads, 1);
+
     // Verify Call iframe has media permissions and layout toggles work.
     const callAllow = await page
       .locator("iframe.call-frame")
