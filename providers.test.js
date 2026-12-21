@@ -73,8 +73,18 @@ test("remote providers (GameNest, VTT, Scribble.rs, Generic HTTP) load, validate
         ],
       });
     }
+    if (url.endsWith("/launch") && url.includes("gamenest.example.org"))
+      return Response.json({
+        ticket: crypto.randomUUID(),
+        expiresAt: Date.now() + 30000,
+      });
     if (url === "https://gamenest.example.org/api/rooms") {
-      return Response.json({ roomId: "gn-room-42", password: "secret" });
+      return Response.json({
+        roomId: "gn-room-42",
+        private: true,
+        matrixSeats: true,
+        seatProtocol: 2,
+      });
     }
     if (url === "https://scribbl.example.org/v1/lobby") {
       assert.equal(opts.method, "POST");
@@ -210,7 +220,13 @@ test("loader rejects non-HTTPS provider URLs and malformed PROVIDERS JSON", () =
 
 test("GameNest isolates local IDs, retains validated mappings and requires confirmed rooms", async () => {
   let games = [{ id: "chess", remoteId: "standard" }],
-    response = () => Response.json({ roomId: "abc" });
+    response = () =>
+      Response.json({
+        roomId: "abc",
+        private: true,
+        matrixSeats: true,
+        seatProtocol: 2,
+      });
   const reg = registry(
     loadProviders(
       { GAMENEST_URL: "https://games.example.org" },
@@ -234,6 +250,7 @@ test("GameNest isolates local IDs, retains validated mappings and requires confi
     () => new Response(null, { status: 403 }),
     () => Response.json({}),
     () => Response.json({ roomId: "abc", private: false }),
+    () => Response.json({ roomId: "abc", private: true, matrixSeats: true }),
     () => {
       throw Error("offline");
     },

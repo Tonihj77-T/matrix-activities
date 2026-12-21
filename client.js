@@ -292,6 +292,34 @@ async function ensureExternalStage(t) {
     openLink.href = parsedUrl.href;
     openLink.target = "_blank";
     openLink.rel = "noopener";
+    if (launch.expiresAt) {
+      // A one-use launch URL may already have been consumed by the iframe.
+      openLink.removeAttribute("href");
+      openLink.remove();
+      btn(
+        T("In neuem Tab öffnen", "Open in new tab"),
+        async () => {
+          const tab = window.open("about:blank", "_blank");
+          if (!tab) throw Error("Popup blocked");
+          tab.opener = null;
+          try {
+            const next = await api("launch", { id: t.id });
+            const target = new URL(next.url);
+            if (
+              target.origin !== parsedUrl.origin ||
+              target.protocol !== "https:"
+            )
+              throw Error("Invalid launch URL");
+            tab.location.replace(target.href);
+          } catch (e) {
+            tab.close();
+            throw e;
+          }
+        },
+        actions,
+        "compact primary",
+      );
+    }
     if (launch.embeddable) {
       const iframe = document.createElement("iframe");
       iframe.className = "activity-frame";

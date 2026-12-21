@@ -19,14 +19,15 @@ Vor dem Start auf beiden Servern dasselbe zufällige Geheimnis als `GAMENEST_TOK
 
 GameNest auf einer separaten HTTPS-Domain am Wurzelpfad betreiben. Der Reverse Proxy muss WebSocket-Upgrades weiterleiten und die Einbettung durch Matrix Activities und die verwendeten Matrix-Clients erlauben. Die ursprüngliche GameNest-Lobby bleibt erreichbar. Debug-Endpunkte deaktiviert lassen. In Matrix Activities `GAMENEST_URL` auf diese HTTPS-Origin setzen und den Dienst neu starten.
 
-Die erste beitretende Person übernimmt die Spielleitung in GameNest. Jeder Matrix-Nutzer erhält beim Start einen eigenen Zugangslink. Der private Schlüssel für den Platz steht im URL-Fragment. Links nicht weitergeben. Bei Verlassen des Tisches widerruft der Gateway den Zugang über die GameNest-API. GameNest kann den getrennten Platz für seine Wiederverbindungsfrist reservieren. Die eigentliche Partie liegt im Arbeitsspeicher von GameNest und geht bei einem Neustart verloren.
+Die erste beitretende Person übernimmt die Spielleitung in GameNest. Jeder Matrix-Nutzer erhält beim Start einen eigenen Zugangslink. Das einmalige Startticket im URL-Fragment ist 30 Sekunden gültig. Ein neuer Link ersetzt das bisherige Startticket. Matrix Activities prüft alle 10 Sekunden die Mitgliedschaft. Ohne erfolgreiche Erneuerung trennt GameNest die Verbindung nach 45 Sekunden zuzüglich höchstens einer Sekunde Prüfintervall. Alte Patch-Versionen müssen vor der Umstellung ersetzt werden. Links nicht weitergeben. Bei Verlassen des Tisches widerruft der Gateway den Zugang über die GameNest-API. GameNest kann den getrennten Platz für seine Wiederverbindungsfrist reservieren. Die eigentliche Partie liegt im Arbeitsspeicher von GameNest und geht bei einem Neustart verloren.
 
 ## Lokaler Integrationstest
 
 Bei laufendem gepatchtem Server im Matrix-Activities-Verzeichnis nach `npm ci` mit demselben Token in der Umgebung ausführen.
 
 ```sh
+PORT=39818 node scripts/check-catalog.cjs
 PORT=39818 CHROMIUM=/usr/bin/chromium node scripts/check-gamenest.cjs
 ```
 
-Der Test nutzt HTTP auf Loopback. Er liest den Katalog, erstellt einen privaten Tisch, öffnet zwei getrennte Chromium-Profile, startet die Partie, vergleicht den ersten Zug auf beiden Seiten, prüft den Widerruf eines Zugangs und schließt den Raum. HTTPS und Reverse Proxy sind separat zu prüfen.
+Der Katalogtest startet jedes Spiel und prüft die initialen Spieleransichten. Der Browsertest nutzt HTTP auf Loopback. Er liest den Katalog, erstellt einen privaten Tisch, öffnet zwei getrennte Chromium-Profile, startet die Partie, vergleicht den ersten Zug auf beiden Seiten, prüft den Widerruf eines Zugangs und schließt den Raum. HTTPS und Reverse Proxy sind separat zu prüfen.

@@ -1,9 +1,9 @@
 diff --git a/matrix-api.js b/matrix-api.js
 new file mode 100644
-index 0000000..bbb15b3
+index 0000000..06b45c1
 --- /dev/null
 +++ b/matrix-api.js
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,122 @@
 +// Matrix Activities integration. Only the gateway may provision seats.
 +module.exports = ({
 +  app,
@@ -66,7 +66,7 @@ index 0000000..bbb15b3
 +      if (rooms.get(roomId) === room && !room.players.size)
 +        rooms.delete(roomId);
 +    }, 900000);
-+    res.json({ roomId, private: true, matrixSeats: true });
++    res.json({ roomId, private: true, matrixSeats: true, seatProtocol: 2 });
 +  });
 +  function find(req, res, next) {
 +    const room = rooms.get(req.params.id);
@@ -74,21 +74,47 @@ index 0000000..bbb15b3
 +    res.locals.room = room;
 +    next();
 +  }
++  function revoke(room, user) {
++    const seat = room.matrixSeats.get(user);
++    if (!seat) return;
++    room.matrixSeats.delete(user);
++    for (const ws of room.players.keys())
++      if (ws.matrixSeat === seat) ws.terminate();
++  }
++  setInterval(() => {
++    for (const room of rooms.values())
++      if (room.matrixSeats)
++        for (const [user, seat] of room.matrixSeats)
++          if (seat.until <= Date.now()) revoke(room, user);
++  }, 1000).unref();
++  app.post("/api/rooms/:id/renew", auth, find, express.json(), (req, res) => {
++    const room = res.locals.room;
++    if (!Array.isArray(req.body?.users)) return res.sendStatus(400);
++    for (const [user, seat] of room.matrixSeats) {
++      if (seat.until <= Date.now() || !req.body.users.includes(user))
++        revoke(room, user);
++      else seat.until = Date.now() + 45000;
++    }
++    res.sendStatus(204);
++  });
 +  app.post("/api/rooms/:id/launch", auth, find, express.json(), (req, res) => {
-+    const seats = res.locals.room.matrixSeats;
++    const room = res.locals.room;
 +    const user = req.body?.user;
 +    if (typeof user !== "string" || !user) return res.sendStatus(400);
-+    if (!seats.has(user)) seats.set(user, crypto.randomUUID());
-+    res.json({ ticket: seats.get(user) });
++    let seat = room.matrixSeats.get(user);
++    if (seat && seat.until <= Date.now()) {
++      revoke(room, user);
++      seat = null;
++    }
++    seat ??= { resume: crypto.randomUUID() };
++    seat.ticket = crypto.randomUUID();
++    seat.expires = Date.now() + 30000;
++    seat.until = Date.now() + 45000;
++    room.matrixSeats.set(user, seat);
++    res.json({ ticket: seat.ticket, expiresAt: seat.expires });
 +  });
 +  app.post("/api/rooms/:id/kick", auth, find, express.json(), (req, res) => {
-+    const room = res.locals.room;
-+    const ticket = room.matrixSeats.get(req.body?.user);
-+    if (ticket) {
-+      room.matrixSeats.delete(req.body.user);
-+      for (const ws of room.players.keys())
-+        if (ws.matrixTicket === ticket) ws.terminate();
-+    }
++    revoke(res.locals.room, req.body?.user);
 +    res.sendStatus(204);
 +  });
 +  app.delete("/api/rooms/:id", auth, find, (req, res) => {
@@ -101,7 +127,7 @@ index 0000000..bbb15b3
 +  });
 +};
 diff --git a/public/js/room-client.js b/public/js/room-client.js
-index d080b27..facc6ff 100644
+index d080b27..680ead3 100644
 --- a/public/js/room-client.js
 +++ b/public/js/room-client.js
 @@ -8,7 +8,9 @@
@@ -115,7 +141,17 @@ index d080b27..facc6ff 100644
    let game = saved.game || null;
    const roomId = saved.roomId || null;
    let playerIndex = parseInt(saved.playerIndex);
-@@ -660,7 +662,7 @@
+@@ -549,7 +551,8 @@
+       if (msg.resumeToken && msg.resumeToken !== resumeToken) {
+         // Our old seat was gone: this is a new one, still with the default name
+         resumeToken = msg.resumeToken;
+-        GNSession.set({ resumeToken: resumeToken });
++        if (matrixTicket) history.replaceState(null, '', location.pathname);
++        else GNSession.set({ resumeToken: resumeToken });
+         GNSession.sendProfile(ws);
+       }
+       restoreSavedOptions(msg);
+@@ -660,7 +663,7 @@
    }
 
    function joinRoom() {
@@ -125,7 +161,7 @@ index d080b27..facc6ff 100644
 
    // Connect only when no socket is open or opening (retry timer and visibilitychange both use this).
 diff --git a/server.js b/server.js
-index 8d6c9e6..6b26b70 100644
+index 8d6c9e6..1d953c2 100644
 --- a/server.js
 +++ b/server.js
 @@ -178,7 +178,7 @@ app.get('/api/rooms', (req, res) => {
@@ -145,7 +181,7 @@ index 8d6c9e6..6b26b70 100644
 
  // Short memorable room IDs: 3-4 char alphanumeric, easy to type & share
  function generateRoomId(minLen) {
-@@ -1744,13 +1745,22 @@ wss.on('connection', (ws) => {
+@@ -1744,13 +1745,25 @@ wss.on('connection', (ws) => {
 
      // --- join_room ---
      if (type === 'join_room') {
@@ -159,22 +195,33 @@ index 8d6c9e6..6b26b70 100644
          return;
        }
 +      if (room.matrixSeats) {
-+        if (![...room.matrixSeats.values()].includes(data?.matrixTicket)) {
++        const seat = [...room.matrixSeats.values()].find(s => s.until > Date.now() &&
++          ((s.ticket && s.ticket === data.matrixTicket && s.expires > Date.now()) || s.resume === resumeToken));
++        if (!seat) {
 +          ws.send(JSON.stringify({type:'error',code:'ROOM_NOT_FOUND',message:'Seat required'}));
 +          return;
 +        }
-+        ws.matrixTicket=data.matrixTicket;
-+        resumeToken=data.matrixTicket;
++        seat.ticket=null;
++        ws.matrixSeat=seat;
++        resumeToken=seat.resume;
 +      }
        if (currentRoom && currentRoom !== room) leaveCurrentRoom();
        // Resume an existing seat after returning to the lobby / temporary disconnect.
        const hasToken = typeof resumeToken === 'string' && !!resumeToken;
-@@ -1859,7 +1869,7 @@ wss.on('connection', (ws) => {
+@@ -1771,6 +1784,7 @@ wss.on('connection', (ws) => {
+         info.hiddenAt = null;
+         info._left = false;
+         room.players.delete(oldWs);
++        if (room.matrixSeats && oldWs !== ws) oldWs.terminate();
+         room.players.set(ws, info);
+         // The host's seat may have run out (or been given up) while nobody else was connected to take the role.
+         const hostInfo = room.hostWS === oldWs ? info : room.players.get(room.hostWS);
+@@ -1859,7 +1873,7 @@ wss.on('connection', (ws) => {
          ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'room_full') }));
          return;
        }
 -      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: crypto.randomUUID(), disconnectedAt: null, spectator });
-+      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: room.matrixSeats ? ws.matrixTicket : crypto.randomUUID(), disconnectedAt: null, spectator });
++      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: room.matrixSeats ? ws.matrixSeat.resume : crypto.randomUUID(), disconnectedAt: null, spectator });
        // Nobody else here: a host who left hands over to the newcomer, one who only dropped keeps the role
        const newHost = hostGone ? pickNewHost(room) : null;
        const hostMoved = !!newHost && (newHost !== ws || hostLeft);

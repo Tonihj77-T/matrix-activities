@@ -87,6 +87,7 @@ async function run() {
       assert.equal(msg.playerIndex, i);
       assert.equal(msg.game, "connect4");
       assert.equal(msg.isPrivate, true);
+      await verifyRevoked(url);
     }
     console.log("Two separate seats joined");
     await pages[1].locator("#readyBtn").click({ timeout: 3000 });
@@ -106,7 +107,15 @@ async function run() {
       ),
     ]);
     assert.deepEqual(a, b);
-    await provider.revokeParticipant({ ...session, userId: "@b:test" });
+    const pending = await provider.issueLaunch({
+      ...session,
+      gameId,
+      userId: "@b:test",
+    });
+    const disconnected = pages[1].waitForEvent("websocket", { timeout: 8000 });
+    await provider.renewParticipants({ ...session, users: ["@a:test"] });
+    await verifyRevoked(pending.url);
+    await disconnected;
     await verifyRevoked(pages[1].url());
     await provider.closeSession(session);
     await assert.rejects(

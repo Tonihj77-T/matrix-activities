@@ -65,6 +65,21 @@ function createGameNestProvider(config, request = fetch) {
   let entries = (config.games ?? []).map((g) => toEntry(g));
   let remoteIdMap = new Map(entries.map((e) => [e.id, e.remoteId]));
 
+  async function control(id, path, body) {
+    const res = await request(
+      baseUrl + "/api/rooms/" + encodeURIComponent(id) + path,
+      {
+        method: body ? "POST" : "DELETE",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+        redirect: "error",
+        signal: AbortSignal.timeout(4000),
+      },
+    );
+    if (!res.ok && res.status !== 404)
+      throw Error("GameNest access update failed");
+    return { ok: true };
+  }
   function authHeaders() {
     const headers = { Accept: "application/json" };
     if (token) headers.Authorization = "Bearer " + token;
@@ -128,7 +143,9 @@ function createGameNestProvider(config, request = fetch) {
       if (
         !(typeof code === "string" || Number.isSafeInteger(code)) ||
         !String(code).trim() ||
-        data.private === false ||
+        data.private !== true ||
+        data.seatProtocol !== 2 ||
+        data.matrixSeats !== true ||
         data.isPrivate === false
       )
         throw Error("Invalid GameNest room response");
@@ -136,14 +153,14 @@ function createGameNestProvider(config, request = fetch) {
         externalId: String(code),
         meta: {
           remoteGame,
-          password: data.password || null,
+          seatProtocol: 2,
           matrixSeats: data.matrixSeats === true,
         },
       };
     },
     async issueLaunch({ externalId, gameId, userId, displayName, meta }) {
       const remoteGame = meta?.remoteGame || remoteIdMap.get(gameId) || gameId;
-      if (meta?.matrixSeats) {
+      if (meta?.seatProtocol === 2) {
         const res = await request(
           baseUrl + "/api/rooms/" + encodeURIComponent(externalId) + "/launch",
           {
@@ -155,8 +172,13 @@ function createGameNestProvider(config, request = fetch) {
           },
         );
         if (!res.ok) throw Error("GameNest seat unavailable");
-        const { ticket } = await res.json();
-        if (typeof ticket !== "string" || ticket.length < 32)
+        const { ticket, expiresAt } = await res.json();
+        if (
+          !Number.isSafeInteger(expiresAt) ||
+          expiresAt <= Date.now() ||
+          typeof ticket !== "string" ||
+          ticket.length < 32
+        )
           throw Error("Invalid GameNest ticket");
         const url = new URL(baseUrl + "/game.html");
         url.hash = new URLSearchParams({
@@ -164,46 +186,18 @@ function createGameNestProvider(config, request = fetch) {
           room: externalId,
           matrixTicket: ticket,
         }).toString();
-        return { url: url.href, embeddable };
+        return { url: url.href, embeddable, expiresAt };
       }
-      const url = new URL(baseUrl + "/");
-      url.searchParams.set("game", remoteGame);
-      url.searchParams.set("room", externalId);
-      url.searchParams.set(
-        "player",
-        (displayName || userId.split(":")[0].slice(1)).slice(0, 32),
-      );
-      if (meta?.password) url.searchParams.set("pass", meta.password);
-      return { url: url.href, embeddable };
+      throw Error("GameNest seat protocol upgrade required");
     },
-    async revokeParticipant({ externalId, userId }) {
-      if (token) {
-        await request(
-          baseUrl + "/api/rooms/" + encodeURIComponent(externalId) + "/kick",
-          {
-            method: "POST",
-            headers: { ...authHeaders(), "Content-Type": "application/json" },
-            body: JSON.stringify({ user: userId }),
-            redirect: "error",
-            signal: AbortSignal.timeout(4000),
-          },
-        ).catch(() => null);
-      }
-      return { ok: true };
+    renewParticipants({ externalId, users }) {
+      return control(externalId, "/renew", { users });
     },
-    async closeSession({ externalId }) {
-      if (token) {
-        await request(
-          baseUrl + "/api/rooms/" + encodeURIComponent(externalId),
-          {
-            method: "DELETE",
-            headers: authHeaders(),
-            redirect: "error",
-            signal: AbortSignal.timeout(4000),
-          },
-        ).catch(() => null);
-      }
-      return { ok: true };
+    revokeParticipant({ externalId, userId }) {
+      return control(externalId, "/kick", { user: userId });
+    },
+    closeSession({ externalId }) {
+      return control(externalId, "", null);
     },
     async reconcile({ externalId }) {
       return { alive: Boolean(externalId) };

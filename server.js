@@ -563,7 +563,10 @@ function gateway(env, request = fetch, options = {}) {
 
     const m = await members(room, action !== "status");
     lookup("session", key);
-    if (m.get(user) !== join) authFail(403);
+    if (m.get(user) !== join) {
+      reconcileRoom(room, m);
+      authFail(403);
+    }
 
     if (action === "handoff")
       return { code: issue("handoff", { ...data, source: hash(key) }, 60) };
@@ -606,6 +609,17 @@ function gateway(env, request = fetch, options = {}) {
           (selected.host || selected.players[0]) === user ? "host" : "player",
         meta: selected.remote.meta,
       });
+      const current = loadSession(room, selected.id);
+      if (
+        !current?.players.includes(user) ||
+        current.remote?.externalId !== selected.remote.externalId
+      ) {
+        await adapter.provider.revokeParticipant({
+          externalId: selected.remote.externalId,
+          userId: user,
+        });
+        authFail(403);
+      }
       return validateLaunchResult(launch, adapter.provider);
     }
 
@@ -761,6 +775,43 @@ function gateway(env, request = fetch, options = {}) {
     return req.socket.remoteAddress;
   }
 
+  // Renew only after fresh Matrix membership checks, even when all widgets are closed.
+  const checking = new Set();
+  let stopped = false;
+  async function checkSeats(room) {
+    if (checking.has(room)) return;
+    checking.add(room);
+    try {
+      const current = await members(room, true);
+      if (stopped) return;
+      const tables = reconcileRoom(room, current);
+      await Promise.allSettled(
+        tables
+          .filter((t) => t.remote?.started)
+          .map((t) =>
+            registry
+              .get(t.game)
+              ?.provider.renewParticipants?.({
+                externalId: t.remote.externalId,
+                users: t.players,
+              }),
+          ),
+      );
+    } catch {
+      // Without a fresh membership list the provider must let seats expire.
+    } finally {
+      checking.delete(room);
+    }
+  }
+  const accessTimer = setInterval(() => {
+    for (const { room } of db
+      .prepare(
+        "SELECT DISTINCT room FROM sessions WHERE expiry>? AND json_extract(data,'$.remote.started')=1",
+      )
+      .all(Date.now()))
+      void checkSeats(room);
+  }, options.seatIntervalMs ?? 10000);
+  accessTimer.unref();
   const limits = new Map();
   const timer = setInterval(() => {
     limits.clear();
@@ -837,6 +888,8 @@ function gateway(env, request = fetch, options = {}) {
     }
   });
   server.on("close", () => {
+    stopped = true;
+    clearInterval(accessTimer);
     clearInterval(timer);
     db.close();
   });

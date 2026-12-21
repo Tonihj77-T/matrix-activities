@@ -309,3 +309,61 @@ test("Element Desktop is opt-in and limited to the exact frame origin", async (t
       .endsWith("frame-ancestors " + FRAMES),
   );
 });
+
+test("remote seats are reconciled after a Matrix kick with no widget polling", async (t) => {
+  let users = [alice, bob, bot];
+  const revoked = [],
+    leases = [];
+  const server = gateway(
+    { ...env, GAMENEST_URL: "https://games.test", GAMENEST_TOKEN: "test" },
+    async (url, o) => {
+      if (url.includes("userinfo"))
+        return Response.json({ sub: url.includes("alice") ? alice : bob });
+      if (url.includes("/members"))
+        return Response.json({
+          chunk: users.map((u) => ({
+            type: "m.room.member",
+            content: { membership: "join" },
+            event_id: "$" + u,
+            state_key: u,
+          })),
+        });
+      if (url.endsWith("/api/games"))
+        return Response.json([{ id: "go", min: 2, max: 2 }]);
+      if (url.endsWith("/api/rooms"))
+        return Response.json({
+          private: true,
+          roomId: "abc",
+          matrixSeats: true,
+          seatProtocol: 2,
+        });
+      if (url.endsWith("/launch"))
+        return Response.json({
+          ticket: crypto.randomUUID(),
+          expiresAt: Date.now() + 30000,
+        });
+      if (url.endsWith("/kick")) revoked.push(JSON.parse(o.body).user);
+      if (url.endsWith("/renew")) leases.push(JSON.parse(o.body).users);
+      return Response.json({});
+    },
+    { seatIntervalMs: 25 },
+  );
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+  const A = (await post("openid", { user: alice, room, access_token: "alice" }))
+    .token;
+  const B = (await post("openid", { user: bob, room, access_token: "bob" }))
+    .token;
+  let table = (await post("create", { game: "gn-go" }, A)).table;
+  table = (await post("join", { id: table.id, revision: table.revision }, B))
+    .table;
+  await post("start", { id: table.id, revision: table.revision }, A);
+  await post("launch", { id: table.id }, B);
+  users = [alice, bot];
+  for (let i = 0; i < 50 && !revoked.length; i++)
+    await new Promise((r) => setTimeout(r, 20));
+  a.deepEqual(revoked, [bob]);
+  a.deepEqual(leases.at(-1), [alice]);
+  await post("launch", { id: table.id }, B, 403);
+});
