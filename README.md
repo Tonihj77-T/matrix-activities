@@ -72,6 +72,10 @@ https://activities.example.org/widget?widgetId=$matrix_widget_id&roomId=$matrix_
 
 Im Widget erkennt der Launcher die kompakte Einbettung automatisch (`widget-mode`). Über „Im Browser fortsetzen“ lässt sich die Sitzung per Einmalcode (60 s) nahtlos in den Browser übergeben.
 
+### Bestehender Sable-Anruf
+
+Der [optionale Sable-Client-Patch](SABLE.md) ergänzt die Anrufsteuerung um einen Spielcontroller für das Activities-Widget des aktiven Raums. Er verwendet die laufende MatrixRTC-Sitzung.
+
 ### Integrierte Anruf-Ansicht (`/call`)
 
 Mit gesetztem `CALL_URL` und `CALL_ORIGINS` (z. B. Element Call oder Sable Call) öffnet `/call?roomId=...` eine gemeinsame Oberfläche mit dauerhaft eingebettetem Anruf und paralleler Aktivitäten-Bühne. Zwischen Split-Ansicht, Fokus Spiel und Fokus Anruf lässt sich umschalten, und beim Wechseln zwischen Lobby, mehreren Tischen oder externen Plattformen bleibt der laufende Anruf ohne Neuladen bestehen. Kamera-, Mikrofon- und Bildschirmfreigabe-Rechte werden per `Permissions-Policy` ausschließlich der konfigurierten `CALL_ORIGINS`-Origin gewährt, niemals Spiel-Iframes.

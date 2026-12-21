@@ -1,0 +1,296 @@
+diff --git a/src/app.d.ts b/src/app.d.ts
+index dbac574..1889870 100644
+--- a/src/app.d.ts
++++ b/src/app.d.ts
+@@ -33,6 +33,7 @@ declare global {
+     /** Absent in self-hosted builds, which disables Sentry entirely. */
+     readonly VITE_SENTRY_DSN?: string;
+     readonly VITE_SENTRY_ENVIRONMENT?: string;
++    readonly VITE_ACTIVITIES_ORIGIN?: string;
+     readonly VITE_APP_VERSION?: string;
+     readonly VITE_SABLE_SERVER_URL?: string;
+     readonly VITE_SABLE_SERVER_VERSION?: string;
+diff --git a/src/lib/features/call/CallView.browser.test.ts b/src/lib/features/call/CallView.browser.test.ts
+index 49a0540..4b0e06a 100644
+--- a/src/lib/features/call/CallView.browser.test.ts
++++ b/src/lib/features/call/CallView.browser.test.ts
+@@ -2,6 +2,10 @@ import { afterEach, expect, test, vi } from 'vitest';
+ import { page, userEvent } from 'vitest/browser';
+ import { render } from 'vitest-browser-svelte';
+
++vi.mock('#lib/core/context.js', async () => {
++  const mock = await import('#lib/core/__mocks__/context.js');
++  return { useCoreClient: () => mock.core, provideCoreClient: vi.fn() };
++});
+ vi.mock('./call-telemetry', () => ({ CallTelemetry: vi.fn() }));
+ vi.mock('$app/navigation', () => import('#lib/test-support/app-navigation.js'));
+
+@@ -294,3 +298,49 @@ test('a zoomed screen on a phone keeps its controls clear of stop watching', asy
+   if (!actions || !stop) throw new Error('tile controls missing');
+   expect(stop.right <= actions.left || actions.bottom <= stop.top).toBe(true);
+ });
++
++test('opens the current room activity without replacing call media or controls', async () => {
++  const mock = await import('#lib/core/__mocks__/context.js');
++  mock.core.session = { account_id: 'a', user_id: '@a:example.org', device_id: 'DEV' };
++  const session = activeCall({ nativeVideo: false });
++  session.roomId = '!current:example.org';
++  const screen = await render(CallViewHarness, {
++    session,
++    members: [],
++    userId: mock.core.session.user_id,
++    activity: {
++      id: 'activities',
++      name: 'Matrix Activities',
++      type: 'm.custom',
++      data: {},
++      url: location.origin + '/ma-test/index.html?roomId=$matrix_room_id&userId=$matrix_user_id',
++    },
++  });
++  await page.viewport(1024, 800);
++  screen.container.style.cssText = 'display:flex;width:960px;height:700px';
++  const button = screen.getByRole('button', { name: 'Matrix Activities' });
++  const video = screen.container.querySelector('.tile .video');
++  const controls = screen.container.querySelector('.dock .controls');
++  expect(video).toBeTruthy();
++  expect(controls).toBeTruthy();
++  await button.click();
++  await expect.poll(() => screen.container.querySelector('.activity iframe')).toBeTruthy();
++  const frame = screen.container.querySelector<HTMLIFrameElement>('.activity iframe')!;
++  const url = new URL(frame.src);
++  expect(url.searchParams.get('roomId')).toBe(session.roomId);
++  expect(url.searchParams.get('userId')).toBe(mock.core.session.user_id);
++  expect(url.searchParams.get('widgetId')).toBe('activities');
++  await expect
++    .poll(() => frame.contentDocument?.body?.textContent)
++    .toMatch(/Mit Matrix anmelden|Sign in with Matrix/);
++  expect(screen.container.querySelector('.tile .video')).toBe(video);
++  await page.viewport(402, 874);
++  screen.container.style.cssText = 'display:flex;width:390px;height:760px';
++  await expect.poll(() => frame.getBoundingClientRect().width).toBeGreaterThan(300);
++  expect(frame.getBoundingClientRect().height).toBeGreaterThan(200);
++  expect(screen.container.querySelector('.activity iframe')).toBe(frame);
++  await button.click();
++  expect(screen.container.querySelector('.activity iframe')).toBeNull();
++  expect(screen.container.querySelector('.dock .controls')).toBe(controls);
++  expect(session.views).toBe(1);
++});
+diff --git a/src/lib/features/call/CallView.svelte b/src/lib/features/call/CallView.svelte
+index ab84001..82dd1ad 100644
+--- a/src/lib/features/call/CallView.svelte
++++ b/src/lib/features/call/CallView.svelte
+@@ -53,15 +53,27 @@
+   import { callFailureKey, callStatusKey } from './call-status';
+   import { callFullscreen } from './call-fullscreen.svelte.js';
+
++  import GameControllerIcon from 'phosphor-svelte/lib/GameControllerIcon';
++  import type { RoomWidget } from '../widgets/widget-content.js';
++
+   interface Props {
++    activity?: RoomWidget;
++    userId?: string;
+     session: CallSession;
+     members: readonly MemberView[];
+     onInvite?: () => void;
+     onOpenSettings?: (event: MouseEvent) => void;
+   }
+
+-  let { session, members, onInvite, onOpenSettings }: Props = $props();
++  let { activity, userId, session, members, onInvite, onOpenSettings }: Props = $props();
+
++  let openFor = $state<string | null>(null);
++  const activityKey = $derived(
++    activity && userId && session.roomId && session.lifecycle === 'active'
++      ? JSON.stringify([userId, session.roomId, activity.id, activity.url])
++      : null
++  );
++  const playing = $derived(activityKey !== null && openFor === activityKey);
+   const CHROME_IDLE_MS = 3500;
+
+   let statusLabel = $derived(
+@@ -338,6 +350,17 @@
+       {/if}
+     </p>
+     <div class="top-actions">
++      {#if activityKey}
++        <IconButton
++          variant="secondary"
++          size="small"
++          label="Matrix Activities"
++          aria-expanded={playing}
++          onclick={() => (openFor = playing ? null : activityKey)}
++        >
++          <GameControllerIcon weight={playing ? 'fill' : 'bold'} />
++        </IconButton>
++      {/if}
+       {#if canSpotlight}
+         <IconButton
+           variant="secondary"
+@@ -464,6 +487,7 @@
+   <div
+     class={[
+       'media',
++      { playing },
+       {
+         'with-notice':
+           session.deviceError !== null ||
+@@ -578,6 +602,17 @@
+     {/if}
+   </div>
+
++  {#if playing && activity && session.roomId && userId}
++    {@const vars = { roomId: session.roomId, userId, displayName: userId, avatarUrl: '' }}
++    <aside class="activity" data-native-video-cover aria-label="Matrix Activities">
++      {#await import('../widgets/WidgetView.svelte') then { default: WidgetView }}
++        <WidgetView widget={activity} {vars} onClose={() => (openFor = null)} />
++      {:catch}
++        <p>{i18n.t('errors.actionFailed')}</p>
++      {/await}
++    </aside>
++  {/if}
++
+   {#if !chromeVisible && (!session.transport.microphoneEnabled || session.deafened || session.transport.screenShareEnabled)}
+     <div class="indicators" aria-hidden="true">
+       {#if !session.transport.microphoneEnabled}
+@@ -793,6 +828,34 @@
+       var(--space-300);
+   }
+
++  .activity {
++    position: absolute;
++    inset-block: 3.5rem 5rem;
++    inset-inline-end: 0;
++    width: 52%;
++    display: flex;
++    flex-direction: column;
++    overflow: auto;
++    background: var(--surface-container);
++    cursor: auto;
++  }
++
++  .media.playing {
++    margin-inline-end: 52%;
++  }
++
++  @media (max-width: 720px) {
++    .activity {
++      inset-block-start: 32%;
++      width: 100%;
++    }
++
++    .media.playing {
++      margin-inline-end: 0;
++      flex: 0 0 32%;
++    }
++  }
++
+   .media.with-notice {
+     padding-block-start: calc(
+       var(--space-200) + var(--control-height-300) + var(--space-400) + var(--notice-height)
+diff --git a/src/lib/features/room/RoomCallStage.svelte b/src/lib/features/room/RoomCallStage.svelte
+index 1b13eeb..3071a70 100644
+--- a/src/lib/features/room/RoomCallStage.svelte
++++ b/src/lib/features/room/RoomCallStage.svelte
+@@ -6,7 +6,12 @@
+   import ResizeHandle from '#lib/ui/primitives/ResizeHandle.svelte';
+   import type { PanelWidth } from '#lib/ui/panel-width.svelte.js';
+
++  import { callActivity } from './call-activity.js';
++  import type { RoomWidget } from '../widgets/widget-content.js';
++
+   interface Props {
++    widgets: readonly RoomWidget[];
++    userId: string;
+     docked: boolean;
+     ratio: PanelWidth;
+     timelineHeight: number;
+@@ -14,8 +19,9 @@
+     onInvite?: () => void;
+   }
+
+-  let { docked, ratio, timelineHeight, members, onInvite }: Props = $props();
++  let { widgets, userId, docked, ratio, timelineHeight, members, onInvite }: Props = $props();
+   const call = useCallSession();
++  const activity = $derived(callActivity(widgets, import.meta.env.VITE_ACTIVITIES_ORIGIN));
+ </script>
+
+ <div
+@@ -25,6 +31,8 @@
+   {#await import('#lib/features/call/CallView.svelte') then { default: CallView }}
+     <CallView
+       session={call}
++      {activity}
++      {userId}
+       {members}
+       {onInvite}
+       onOpenSettings={(event: MouseEvent) => openSettingsOver(event, 'calls')}
+diff --git a/src/lib/features/room/RoomView.svelte b/src/lib/features/room/RoomView.svelte
+index ae213ef..2672044 100644
+--- a/src/lib/features/room/RoomView.svelte
++++ b/src/lib/features/room/RoomView.svelte
+@@ -1145,6 +1145,8 @@
+     {#if !desktop}{@render roomHeader()}{/if}
+     {#if callShown && (voiceView || !isVoiceRoom)}
+       <RoomCallStage
++        widgets={roomSession.widgets}
++        userId={core.session?.user_id ?? ''}
+         docked={!voiceView}
+         ratio={callStageRatio}
+         {timelineHeight}
+diff --git a/src/lib/features/room/call-activity.test.ts b/src/lib/features/room/call-activity.test.ts
+new file mode 100644
+index 0000000..143a07e
+--- /dev/null
++++ b/src/lib/features/room/call-activity.test.ts
+@@ -0,0 +1,21 @@
++import { expect, test } from 'vitest';
++import { callActivity } from './call-activity.js';
++
++test('only the configured HTTPS widget may appear in the call', () => {
++  const origin = 'https://activities.example.org';
++  const base = { id: 'a', name: 'Activities', type: 'm.custom', data: {}, url: origin + '/widget' };
++  expect(callActivity([base])).toBeUndefined();
++  for (const url of [
++    origin + '.other/widget',
++    origin + '/call',
++    'http://activities.example.org/widget',
++    'invalid',
++  ]) {
++    expect(callActivity([{ ...base, url }], origin)).toBeUndefined();
++  }
++  const widget = callActivity(
++    [{ ...base, url: origin + '/widget?roomId=wrong&callUrl=other#secret' }],
++    origin
++  );
++  expect(widget?.url).toBe(origin + '/widget?roomId=$matrix_room_id&userId=$matrix_user_id');
++});
+diff --git a/src/lib/features/room/call-activity.ts b/src/lib/features/room/call-activity.ts
+new file mode 100644
+index 0000000..1718155
+--- /dev/null
++++ b/src/lib/features/room/call-activity.ts
+@@ -0,0 +1,24 @@
++import type { RoomWidget } from '../widgets/widget-content.js';
++
++// Resolve only the configured origin. Never forward a room-supplied call URL or fragment.
++export function callActivity(
++  widgets: readonly RoomWidget[],
++  origin?: string
++): RoomWidget | undefined {
++  if (!origin?.startsWith('https://')) return;
++  for (const widget of widgets) {
++    try {
++      const url = new URL(widget.url);
++      if (url.origin !== origin || url.pathname !== '/widget' || url.username || url.password)
++        continue;
++      return {
++        ...widget,
++        name: 'Matrix Activities',
++        data: {},
++        url: origin + '/widget?roomId=$matrix_room_id&userId=$matrix_user_id',
++      };
++    } catch {
++      continue;
++    }
++  }
++}
