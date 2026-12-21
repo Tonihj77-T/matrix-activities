@@ -91,7 +91,7 @@ small {
   grid-template-columns: repeat(8, 1fr);
   gap: 2px;
 }
-.connect4 {
+.drop {
   grid-template-columns: repeat(7, 1fr);
 }
 .board button {

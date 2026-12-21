@@ -1,0 +1,26 @@
+[
+  {
+    "id": "connect4",
+    "title": { "de": "Vier in einer Reihe", "en": "Four in a row" },
+    "renderer": "drop",
+    "category": "board"
+  },
+  {
+    "id": "reversi",
+    "title": { "de": "Reversi", "en": "Reversi" },
+    "renderer": "grid",
+    "category": "board"
+  },
+  {
+    "id": "chess",
+    "title": { "de": "Schach", "en": "Chess" },
+    "renderer": "chess",
+    "category": "board"
+  },
+  {
+    "id": "oldmaid",
+    "title": { "de": "Jokerjagd", "en": "Old Maid" },
+    "renderer": "pairs",
+    "category": "cards"
+  }
+]

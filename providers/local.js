@@ -1,0 +1,136 @@
+// Adapt the GameNest rule API once per family of moves, never pass raw requests.
+function adapt(id, version, manifest, load) {
+  const modules = new Map(manifest.map((g) => [g.id, load(g.id)]));
+  const entries = manifest.map((game) => {
+    const engine = modules.get(game.id);
+    if (
+      !engine ||
+      typeof engine.createState !== "function" ||
+      typeof engine.handleMove !== "function" ||
+      (!game.publicGrid && typeof engine.playerView !== "function")
+    )
+      throw Error("Incomplete rules for " + game.id);
+    return { license: "Apache-2.0", min: 2, ...game, max: engine.maxPlayers };
+  });
+  const metadata = new Map(entries.map((g) => [g.id, g]));
+  return {
+    apiVersion: 1,
+    id,
+    version,
+    kind: "local",
+    capabilities: {
+      privateSession: true,
+      reconnect: true,
+      persistence: "gateway",
+      spectators: false,
+    },
+    listGames: () => entries,
+    health: () => ({ ready: true, version }),
+    start(game, count) {
+      const engine = modules.get(game),
+        s = engine.createState();
+      s._playerCount = count;
+      engine.initGame?.(s, count);
+      if (
+        metadata.get(game).renderer === "pairs" &&
+        s.hands.filter((h) => h.length).length === 1
+      ) {
+        s.loser = s.currentPlayer;
+        s.winner = -1;
+      }
+      return s;
+    },
+    move(game, state, seat, input) {
+      const { renderer, columns } = metadata.get(game);
+      const { row, col, from, promote, cardIndex, cardId, suit, draw } = input;
+      let move;
+      switch (renderer) {
+        case "pairs":
+          if (!Number.isInteger(cardIndex)) return false;
+          move = { cardIndex };
+          break;
+        case "shedding":
+          move = { cardId, suit, draw };
+          break;
+        case "chess":
+        case "draughts":
+          move = { from, to: { row, col }, promote };
+          break;
+        case "grid":
+          if (
+            columns &&
+            (!Number.isInteger(row) ||
+              !Number.isInteger(col) ||
+              col < 0 ||
+              col >= columns ||
+              row < 0)
+          )
+            return false;
+          move = columns ? { cell: row * columns + col } : { row, col };
+          break;
+        case "drop":
+          move = { col };
+          break;
+        default:
+          return false;
+      }
+      if (modules.get(game).handleMove(move, state, seat) !== null)
+        return false;
+      if (state.messages) state.messages = [];
+      return true;
+    },
+    playerView(game, state, seat) {
+      const engine = modules.get(game),
+        { renderer, publicGrid, columns } = metadata.get(game);
+      const { currentPlayer, winner } = state;
+      if (renderer === "pairs")
+        return {
+          currentPlayer,
+          winner,
+          handSizes: state.handSizes,
+          loser: state.loser,
+          hand: state.hands[seat],
+          target: engine.drawTarget(state, seat),
+        };
+      if (publicGrid) {
+        const board = columns
+          ? Array.from({ length: state.board.length / columns }, (_, i) =>
+              state.board.slice(i * columns, (i + 1) * columns),
+            )
+          : state.board;
+        const legalMoves = [];
+        if (seat === currentPlayer && winner === null)
+          board.forEach((line, row) =>
+            line.forEach((v, col) => {
+              if (v === null) legalMoves.push({ row, col });
+            }),
+          );
+        return { currentPlayer, winner, board, legalMoves };
+      }
+      const { moveHistory, ...safe } = engine.playerView(state, seat);
+      return safe;
+    },
+  };
+}
+module.exports = [
+  adapt(
+    "gamenest",
+    "8f3fa73cf803fcaeedd24434c89c3929f0040be5",
+    require("./gamenest.json"),
+    (id) => require("../vendor/" + id),
+  ),
+  adapt(
+    "crazy-eights",
+    "0.3.2",
+    [
+      {
+        id: "eights",
+        title: { de: "Wilde Acht", en: "Crazy Eights" },
+        category: "cards",
+        license: "MIT",
+        renderer: "shedding",
+      },
+    ],
+    () => require("../eights"),
+  ),
+];

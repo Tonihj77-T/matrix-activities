@@ -101,13 +101,6 @@ function gateway(env, request = fetch) {
   }
   const notices = env.ROOM_NOTICES === "true";
   const pending = new Set();
-  const titles = {
-    eights: "Wilde Acht",
-    connect4: "Vier in einer Reihe",
-    chess: "Schach",
-    reversi: "Reversi",
-    oldmaid: "Jokerjagd",
-  };
   function announced(room, id) {
     return !!db
       .prepare("SELECT 1 FROM keys WHERE k=? AND kind='notice' AND expiry>?")
@@ -157,7 +150,11 @@ function gateway(env, request = fetch) {
           },
           body: JSON.stringify({
             msgtype: "m.notice",
-            body: "Matrix Activities · " + titles[t.game] + " · " + link.href,
+            body:
+              "Matrix Activities · " +
+              catalog.find((g) => g.id === t.game).title.de +
+              " · " +
+              link.href,
             "m.mentions": {},
           }),
         },

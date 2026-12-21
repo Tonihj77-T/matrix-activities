@@ -43,13 +43,6 @@ let token = sessions.getItem(store),
   selected,
   busy = false,
   last = "";
-const names = {
-  eights: T("Wilde Acht", "Crazy Eights"),
-  connect4: T("Vier in einer Reihe", "Four in a row"),
-  reversi: "Reversi",
-  chess: T("Schach", "Chess"),
-  oldmaid: T("Jokerjagd", "Old Maid"),
-};
 function el(tag, text, parent = root, cls = "") {
   let e = document.createElement(tag);
   e.className = cls;
@@ -224,24 +217,39 @@ function draw() {
       ),
     );
     const grid = el("section", "");
-    for (const { id, max } of catalog) {
-      const b = btn(names[id], () => sync("create", { game: id }), grid);
+    for (const {
+      id,
+      title,
+      min,
+      max,
+      category,
+      provider,
+      duration,
+    } of catalog) {
+      const b = btn(
+        T(title.de, title.en),
+        () => sync("create", { game: id }),
+        grid,
+      );
       el(
         "small",
-        (max === 2 ? "2" : "2–" + max) +
+        (min === max ? String(min) : min + "–" + max) +
           T(" Personen", " players") +
           " · " +
-          (id === "oldmaid" || id === "eights"
+          (category === "cards"
             ? T("Private Karten", "Private cards")
-            : T("Brettspiel", "Board game")),
+            : T("Brettspiel", "Board game")) +
+          " · " +
+          provider +
+          (duration ? " · " + duration : ""),
         b,
       );
     }
   } else {
     const i = t.players.indexOf(user),
       s = t.state,
-      max = catalog.find((g) => g.id === t.game).max;
-    el("h1", names[t.game]);
+      { max, min, title, renderer } = catalog.find((g) => g.id === t.game);
+    el("h1", T(title.de, title.en));
     t.players.forEach((p, j) =>
       el(
         "div",
@@ -264,7 +272,7 @@ function draw() {
       );
       if (i < 0 && !t.started && t.players.length < max)
         btn(T("Beitreten", "Join"), () => sync("join"), root, "primary");
-      if (i === 0 && t.players.length > 1)
+      if (i === 0 && t.players.length >= min)
         btn(T("Starten", "Start"), () => sync("start"), root, "primary");
       if (current.canAnnounce)
         btn(T("Im Raum ankündigen", "Announce in room"), async () => {
@@ -320,7 +328,7 @@ function draw() {
             ? T("Du bist dran", "Your turn")
             : T("Am Zug – ", "Turn – ") + t.players[s.currentPlayer],
       );
-      if (t.game === "eights") {
+      if (renderer === "shedding") {
         const suits = { clubs: "♣", spades: "♠", hearts: "♥", diamonds: "♦" };
         const face = (c) =>
           (({ 1: "A", 11: "J", 12: "Q", 13: "K" })[c.rank] || c.rank) +
@@ -368,7 +376,7 @@ function draw() {
           choose(s.legalActions.initialSuitChoices);
         if (turn && s.legalActions.canDraw)
           btn(T("Ziehen", "Draw card"), () => sync("move", { draw: true }));
-      } else if (t.game === "oldmaid") {
+      } else if (renderer === "pairs") {
         el(
           "p",
           T(
@@ -393,13 +401,18 @@ function draw() {
             btn("? " + (cardIndex + 1), () => sync("move", { cardIndex }));
         }
       } else {
-        const grid = el("div", "", root, "board " + t.game);
+        const grid = el(
+          "div",
+          "",
+          root,
+          "board " + renderer + " cols-" + s.board[0].length,
+        );
         const match = (a, b) => a && b && a.row === b.row && a.col === b.col;
         s.board.forEach((line, row) =>
           line.forEach((v, col) => {
             const pos = { row, col },
-              ch = t.game === "chess",
-              drop = t.game === "connect4",
+              ch = renderer === "chess" || renderer === "draughts",
+              drop = renderer === "drop",
               side = ch ? v?.side : v;
             const choices = s.legalMoves.filter((m) =>
               ch
@@ -447,7 +460,10 @@ function draw() {
             );
             b.disabled = !turn || (!legal && !(ch && side === i));
             b.ariaLabel =
-              "abcdefgh"[col] + (s.board.length - row) + " " + b.textContent;
+              String.fromCharCode(97 + col) +
+              (s.board.length - row) +
+              " " +
+              b.textContent;
           }),
         );
         if (s.scores) el("p", s.scores[0] + " – " + s.scores[1]);
