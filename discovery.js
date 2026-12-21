@@ -180,8 +180,16 @@ function pinnedHttpsGet(
 ) {
   const parsed = new URL(urlStr);
   if (parsed.protocol !== "https:")
-    return Promise.reject(Error("HTTPS required"));
+    return Promise.reject(
+      Object.assign(new Error("HTTPS required"), { status: 502 }),
+    );
   return new Promise((resolve, reject) => {
+    const fail = (err) =>
+      reject(
+        Object.assign(err instanceof Error ? err : new Error(String(err)), {
+          status: 502,
+        }),
+      );
     const req = https.request(
       {
         hostname: parsed.hostname,
@@ -193,7 +201,7 @@ function pinnedHttpsGet(
           Host: parsed.host,
           Accept: "application/json",
         },
-        lookup(hostname, _opts, cb) {
+        lookup(hostname, opts, cb) {
           lookup(hostname)
             .then((records) => {
               if (
@@ -203,9 +211,17 @@ function pinnedHttpsGet(
               ) {
                 return cb(Error("Blocked non-public IP for " + hostname));
               }
+              if (opts && opts.all) {
+                return cb(
+                  null,
+                  records.map((r) => ({
+                    address: r.address,
+                    family: net.isIP(r.address),
+                  })),
+                );
+              }
               const first = records[0];
-              const family = net.isIP(first.address);
-              cb(null, first.address, family);
+              cb(null, first.address, net.isIP(first.address));
             })
             .catch((err) => cb(err));
         },
@@ -213,7 +229,7 @@ function pinnedHttpsGet(
       (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400) {
           res.resume();
-          return reject(Error("Redirects disallowed"));
+          return fail(Error("Redirects disallowed"));
         }
         const chunks = [];
         let total = 0;
@@ -234,11 +250,11 @@ function pinnedHttpsGet(
             json: async () => JSON.parse(text),
           });
         });
-        res.on("error", reject);
+        res.on("error", fail);
       },
     );
     req.setTimeout(timeoutMs, () => req.destroy(Error("Timeout")));
-    req.on("error", reject);
+    req.on("error", fail);
     req.end();
   });
 }
@@ -276,9 +292,14 @@ function createDiscovery(
     cache.set(key, { value, expiry: Date.now() + ttlMs });
   }
 
-  async function assertPublicHost(host) {
+  async function assertPublicHost(host, port = null) {
     if (net.isIP(host) || !HOSTNAME_RE.test(host)) return false;
-    if (denyList.length && matchesPattern(host, denyList)) return false;
+    if (
+      denyList.length &&
+      (matchesPattern(host, denyList) ||
+        (port && matchesPattern(`${host}:${port}`, denyList)))
+    )
+      return false;
     let records;
     try {
       records = await lookup(host);
@@ -367,7 +388,7 @@ function createDiscovery(
 
     // 4. Explicit port: verify public IP and use directly.
     if (parsed.port) {
-      if (!(await assertPublicHost(parsed.host))) {
+      if (!(await assertPublicHost(parsed.host, parsed.port))) {
         cacheSet(key, null, NEGATIVE_TTL_MS);
         return null;
       }
@@ -385,11 +406,12 @@ function createDiscovery(
     // 6. Try .well-known/matrix/server delegation.
     const delegated = await fetchWellKnown(parsed.host);
     if (delegated) {
-      if (!(await assertPublicHost(delegated.host))) {
+      const targetPort = delegated.port || 8448;
+      if (!(await assertPublicHost(delegated.host, targetPort))) {
         cacheSet(key, null, NEGATIVE_TTL_MS);
         return null;
       }
-      const origin = formatOrigin(delegated.host, delegated.port || 8448);
+      const origin = formatOrigin(delegated.host, targetPort);
       cacheSet(key, origin, POSITIVE_TTL_MS);
       return origin;
     }
@@ -397,7 +419,7 @@ function createDiscovery(
     // 7. Try DNS SRV (_matrix-fed._tcp / _matrix._tcp).
     const srv = await resolveFederationSrv(parsed.host);
     if (srv) {
-      if (!(await assertPublicHost(srv.host))) {
+      if (!(await assertPublicHost(srv.host, srv.port))) {
         cacheSet(key, null, NEGATIVE_TTL_MS);
         return null;
       }
@@ -407,6 +429,10 @@ function createDiscovery(
     }
 
     // 8. Fallback to direct :8448 on verified public host.
+    if (!(await assertPublicHost(parsed.host, 8448))) {
+      cacheSet(key, null, NEGATIVE_TTL_MS);
+      return null;
+    }
     const origin = formatOrigin(parsed.host, 8448);
     cacheSet(key, origin, POSITIVE_TTL_MS);
     return origin;
@@ -423,21 +449,37 @@ function createDiscovery(
       base +
       "/_matrix/federation/v1/openid/userinfo?access_token=" +
       encodeURIComponent(accessToken);
-    // Static pinned issuers may be internal/local hosts; discovered hosts use connect-time IP pinning.
-    const res =
-      isPinned || request
-        ? await (request || fetch)(url, {
-            headers: {},
-            redirect: "error",
-            signal: AbortSignal.timeout(6000),
-          })
-        : await pinnedHttpsGet(url, lookup, MAX_RESPONSE_BYTES, 6000);
+    let res;
+    try {
+      // Static pinned issuers may be internal/local hosts; discovered hosts use connect-time IP pinning.
+      res =
+        isPinned || request
+          ? await (request || fetch)(url, {
+              headers: {},
+              redirect: "error",
+              signal: AbortSignal.timeout(6000),
+            })
+          : await pinnedHttpsGet(url, lookup, MAX_RESPONSE_BYTES, 6000);
+    } catch (err) {
+      throw Object.assign(
+        err instanceof Error
+          ? err
+          : new Error("OpenID userinfo request failed"),
+        { status: err?.status || 502 },
+      );
+    }
     if (!res.ok) {
       throw Object.assign(new Error("OpenID userinfo failed"), {
         status: res.status === 403 ? 403 : 502,
       });
     }
-    return res.json();
+    try {
+      return await res.json();
+    } catch {
+      throw Object.assign(new Error("Invalid OpenID userinfo JSON"), {
+        status: 502,
+      });
+    }
   }
 
   return {

@@ -269,7 +269,11 @@ function gateway(env, request = fetch, options = {}) {
       ).run(t.id, room, JSON.stringify(t), t.revision, Date.now() + 7200000);
       db.exec("COMMIT");
     } catch (err) {
-      db.exec("ROLLBACK");
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // Transaction already rolled back by SQLite.
+      }
       throw err;
     }
   }
@@ -311,17 +315,22 @@ function gateway(env, request = fetch, options = {}) {
       const beforePlayers = [...t.players];
       const updated = removeDepartedMembers(t, activeSet);
       if (!updated) {
-        db.prepare(
-          "DELETE FROM sessions WHERE id=? AND room=? AND revision=?",
-        ).run(t.id, room, beforeRev);
-        if (t.remote?.started) {
-          const adapter = registry.get(t.game);
-          adapter?.provider
-            .closeSession({
-              sessionId: t.id,
-              externalId: t.remote.externalId,
-            })
-            .catch(() => null);
+        const del = db
+          .prepare("DELETE FROM sessions WHERE id=? AND room=? AND revision=?")
+          .run(t.id, room, beforeRev);
+        if (del.changes === 1) {
+          if (t.remote?.started) {
+            const adapter = registry.get(t.game);
+            adapter?.provider
+              .closeSession({
+                sessionId: t.id,
+                externalId: t.remote.externalId,
+              })
+              .catch(() => null);
+          }
+        } else {
+          const fresh = loadSession(room, t.id);
+          if (fresh) alive.push(fresh);
         }
         continue;
       }
@@ -338,20 +347,27 @@ function gateway(env, request = fetch, options = {}) {
             room,
             beforeRev,
           );
-        if (res.changes === 1 && t.remote?.started) {
-          const adapter = registry.get(t.game);
-          for (const u of beforePlayers) {
-            if (!activeSet.has(u)) {
-              adapter?.provider
-                .revokeParticipant({
-                  sessionId: t.id,
-                  externalId: t.remote.externalId,
-                  userId: u,
-                })
-                .catch(() => null);
+        if (res.changes === 1) {
+          if (t.remote?.started) {
+            const adapter = registry.get(t.game);
+            for (const u of beforePlayers) {
+              if (!activeSet.has(u)) {
+                adapter?.provider
+                  .revokeParticipant({
+                    sessionId: t.id,
+                    externalId: t.remote.externalId,
+                    userId: u,
+                  })
+                  .catch(() => null);
+              }
             }
           }
+          alive.push(updated);
+        } else {
+          const fresh = loadSession(room, t.id);
+          if (fresh) alive.push(fresh);
         }
+        continue;
       }
       alive.push(updated);
     }

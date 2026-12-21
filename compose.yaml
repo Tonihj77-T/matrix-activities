@@ -21,6 +21,7 @@ services:
       PROVIDERS: ${PROVIDERS:-}
       CALL_URL: ${CALL_URL:-}
       CALL_ORIGINS: ${CALL_ORIGINS:-}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
     expose: ["3000"]
     ports: ["127.0.0.1:13000:3000"]
     volumes: ["data:/data"]

@@ -95,16 +95,6 @@ function adapt(id, version, manifest, load) {
             ) === null
           );
         }
-        const opt = view.legalActions?.playOptions?.[0];
-        if (opt) {
-          return (
-            engine.handleMove(
-              { cardId: opt.cardId, suit: opt.calledSuits?.[0] },
-              state,
-              seat,
-            ) === null
-          );
-        }
         if (view.legalActions?.canDraw) {
           return engine.handleMove({ draw: true }, state, seat) === null;
         }

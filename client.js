@@ -59,6 +59,8 @@ let token = sessions.getItem(store),
   current,
   selected,
   busy = false,
+  polling = false,
+  syncSeq = 0,
   last = "",
   activeTableId = null,
   inLobby = false,
@@ -413,15 +415,24 @@ function login() {
   );
 }
 
-async function sync(action = "status", extra = {}) {
+async function sync(
+  action = "status",
+  extra = {},
+  { background = false } = {},
+) {
+  const seq = ++syncSeq;
   const t = current?.table;
+  const targetLobby = extra.lobby === true || (inLobby && !extra.id);
   const payload = {
-    id: extra.id ?? (inLobby ? undefined : activeTableId || t?.id),
+    id: extra.id ?? (targetLobby ? undefined : activeTableId || t?.id),
     revision: extra.revision ?? t?.revision,
-    ...(inLobby && action === "status" ? { lobby: true } : {}),
+    ...(targetLobby && action === "status" ? { lobby: true } : {}),
     ...extra,
   };
   const result = await api(action, payload);
+  // Discard stale background poll response if a newer user action already ran.
+  if (background && seq !== syncSeq) return;
+
   if (action === "create" || action === "join") {
     inLobby = false;
     activeTableId = result.table?.id || null;
@@ -430,9 +441,13 @@ async function sync(action = "status", extra = {}) {
     activeTableId = null;
     clearExternalStage();
   } else if (action === "status") {
-    if (!result.table) {
+    if (extra.lobby === true || !result.table) {
       inLobby = true;
       activeTableId = null;
+      clearExternalStage();
+    } else if (extra.id) {
+      inLobby = false;
+      activeTableId = result.table.id;
     } else if (!inLobby) {
       activeTableId = result.table.id;
     }
@@ -520,11 +535,7 @@ function draw() {
         const actions = el("div", "", card, "btn-group");
         btn(
           item.joined ? T("Öffnen", "Open") : T("Ansehen", "View"),
-          () => {
-            inLobby = false;
-            activeTableId = item.id;
-            return sync("status", { id: item.id });
-          },
+          () => sync("status", { id: item.id }),
           actions,
           item.joined ? "primary compact" : "compact",
         );
@@ -601,12 +612,7 @@ function draw() {
     btn(
       T("Zur Lobby", "Back to lobby") +
         (tables.length > 1 ? " (" + tables.length + ")" : ""),
-      () => {
-        inLobby = true;
-        activeTableId = null;
-        clearExternalStage();
-        return sync("status", { lobby: true });
-      },
+      () => sync("status", { lobby: true }),
       topRow,
       "compact",
     );
@@ -948,6 +954,14 @@ if (location.hash) {
 } else if (token) run(() => sync());
 else login();
 
-setInterval(() => {
-  if (token && !document.hidden) run(() => sync());
+setInterval(async () => {
+  if (!token || document.hidden || busy || polling) return;
+  polling = true;
+  try {
+    await sync("status", {}, { background: true });
+  } catch (e) {
+    if (token && (e.status === 401 || (e.status === 403 && e.auth))) reset();
+  } finally {
+    polling = false;
+  }
 }, 2500);
