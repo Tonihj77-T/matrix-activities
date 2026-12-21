@@ -789,12 +789,10 @@ function gateway(env, request = fetch, options = {}) {
         tables
           .filter((t) => t.remote?.started)
           .map((t) =>
-            registry
-              .get(t.game)
-              ?.provider.renewParticipants?.({
-                externalId: t.remote.externalId,
-                users: t.players,
-              }),
+            registry.get(t.game)?.provider.renewParticipants?.({
+              externalId: t.remote.externalId,
+              users: t.players,
+            }),
           ),
       );
     } catch {
@@ -887,7 +885,18 @@ function gateway(env, request = fetch, options = {}) {
       res.end(e.auth ? '{"error":"auth"}' : "{}");
     }
   });
+  server.on("listening", () => {
+    for (const p of providers)
+      if (p.listener) {
+        check(p.frameOrigins().every((origin) => origin !== ORIGIN));
+        p.listener.listen(
+          options.accessEphemeral ? 0 : p.port,
+          options.accessEphemeral ? "127.0.0.1" : "0.0.0.0",
+        );
+      }
+  });
   server.on("close", () => {
+    for (const p of providers) p.shutdown?.();
     stopped = true;
     clearInterval(accessTimer);
     clearInterval(timer);

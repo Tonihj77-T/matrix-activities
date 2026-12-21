@@ -3,7 +3,7 @@ Vorabversion. Sicherheitsprobleme bitte vertraulich über GitHub Private Vulnera
 ## Provider-Sicherheit
 
 - **Lokale Regelmodule**: Nur geprüfte Module aus `vendor/`, `eights.js` und `providers/builtin/` laufen im Gateway-Prozess. Es wird kein fremder Code dynamisch nachgeladen.
-- **Externe Provider (`kind: "remote"`)**: GameNest-Remote, VirtualTabletop, Scribble.rs und das generische HTTP-Protokoll verlangen ausnahmslos saubere `https://`-URLs ohne eingebettete Zugangsdaten. Zurückgelieferte Launch-URLs werden gegen die deklarierten Provider-Origins geprüft.
+- **Externe Provider (`kind: "remote"`)**: GameNest-Remote, VirtualTabletop, Scribble.rs und das generische HTTP-Protokoll verwenden für öffentliche Spielstarts saubere `https://`-URLs ohne eingebettete Zugangsdaten. Zurückgelieferte Launch-URLs werden gegen die deklarierten Provider-Origins geprüft.
 - **Iframe-Isolation**: Externe Spiele-Iframes laufen mit `sandbox="allow-scripts allow-same-origin allow-forms allow-popups"`, `referrerpolicy="no-referrer"` und erhalten **keine** Kamera-, Mikrofon- oder Bildschirmfreigabe-Rechte.
 - **Call-Isolation**: `Permissions-Policy` erlaubt `camera`, `microphone` und `display-capture` ausschließlich dann und nur für die explizit konfigurierten `CALL_ORIGINS`. Ohne `CALL_ORIGINS` bleiben alle Medienrechte vollständig gesperrt (`camera=(), microphone=(), display-capture=()`).
 
@@ -41,3 +41,10 @@ Die Kopie enthält aktive Tische (`sessions`) und die Sperrliste benutzter OpenI
 ### Optionale Ankündigungen
 
 `ROOM_NOTICES` ist standardmäßig deaktiviert. Der Server prüft Mitgliedschaft, Gastgeberrolle, Raumverschlüsselung, Schreibrechte und Tischrevision. Höchstens eine Nachricht pro Tisch und eine pro Minute pro Raum.
+
+
+## Widerruf externer Zugänge
+
+Der Gateway prüft laufende externe Tische alle zehn Sekunden, auch bei geschlossenen Widgets. GameNest mit Sitzprotokoll 2 und die integrierten Zugänge für VTT und Scribble.rs verwenden einmalige Starttickets mit 30 Sekunden Gültigkeit. Ein Sitz läuft bei ausbleibender Erneuerung nach 45 Sekunden ab. Der Widerruf schließt bestehende Spielverbindungen. Bei generischen HTTP-Providern muss die Gegenstelle den Widerruf selbst durchsetzen.
+
+VTT und Scribble.rs verwenden einen eigenen HTTPS-Host pro privater Instanz. Das Sitzcookie ist Secure, HttpOnly und partitioniert. Der Zugang kontrolliert die gesamte Instanz. Sie darf keine anderen Spiele, Verwaltungsdienste oder privaten Daten enthalten. Kein öffentliches Port-Mapping für den Spielserver selbst. Das interne HTTP-Netz muss vertrauenswürdig sein. Ticket-Header, Cookies und URL-Fragmente dürfen nicht protokolliert werden.

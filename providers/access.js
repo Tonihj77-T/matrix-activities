@@ -1,0 +1,255 @@
+// One dedicated upstream per provider. The upstream must have no public listener.
+const http = require("node:http");
+const { randomBytes } = require("node:crypto");
+const secret = () => randomBytes(32).toString("base64url");
+const cookie = "__Host-MatrixSeat";
+const claimPage = `<!doctype html><meta charset=utf-8><title>Matrix Activities</title><script>
+const ticket=location.hash.slice(1);
+history.replaceState(null,"",location.pathname);
+fetch("/_seat/",{method:"POST",headers:{"X-Seat":ticket}}).then(async r=>{
+if(!r.ok)throw Error();location.replace((await r.json()).path)
+}).catch(()=>document.body.textContent="Access expired. Reopen the activity.");
+</script><body></body>`;
+module.exports = function protect(provider, config) {
+  const publicOrigin = new URL(config.url).origin;
+  const upstream = new URL(config.upstream);
+  if (
+    upstream.protocol !== "http:" ||
+    upstream.origin !== config.upstream ||
+    publicOrigin !== config.url
+  )
+    throw Error("Expected private HTTP upstream and public HTTPS origin");
+  const seats = new Map();
+  let active = null;
+  const now = () => Date.now();
+  function revoke(user) {
+    const seat = seats.get(user);
+    if (!seat) return;
+    seats.delete(user);
+    for (const conn of seat.connections) conn.destroy();
+  }
+  function reset() {
+    for (const user of seats.keys()) revoke(user);
+    active = null;
+  }
+  function expire() {
+    for (const [user, seat] of seats) if (seat.until <= now()) revoke(user);
+    if (active?.until <= now()) reset();
+  }
+  function authorized(req) {
+    expire();
+    const value = req.headers.cookie
+      ?.split(/;\s*/)
+      .find((x) => x.startsWith(cookie + "="))
+      ?.slice(cookie.length + 1);
+    if (!value) return;
+    return [...seats.values()].find((s) => s.key === value);
+  }
+  function proxy(req, res, head, seat) {
+    const upgrade = head !== undefined;
+    const headers = {
+      host: new URL(publicOrigin).host,
+      "x-forwarded-proto": "https",
+    };
+    for (const k of [
+      "content-type",
+      "content-length",
+      "accept",
+      "accept-language",
+      "accept-encoding",
+      "user-agent",
+      "origin",
+      "referer",
+      "range",
+      "sec-websocket-key",
+      "sec-websocket-version",
+      "sec-websocket-protocol",
+    ]) {
+      if (req.headers[k] !== undefined) headers[k] = req.headers[k];
+    }
+    const cookies = req.headers.cookie
+      .split(/;\s*/)
+      .filter((x) => !x.startsWith(cookie + "="))
+      .join("; ");
+    if (cookies) headers.cookie = cookies;
+    if (upgrade)
+      Object.assign(headers, { connection: "Upgrade", upgrade: "websocket" });
+    const out = http.request(upstream, {
+      method: req.method,
+      path: req.url,
+      headers,
+    });
+    seat.connections.add(out);
+    res.once("close", () => {
+      seat.connections.delete(out);
+      out.destroy();
+    });
+    out.on("error", () => res.destroy());
+    out.on("response", (incoming) => {
+      if (upgrade) {
+        incoming.destroy();
+        res.destroy();
+        return;
+      }
+      const h = {
+        ...incoming.headers,
+        "cache-control": "private, no-store",
+        "referrer-policy": "no-referrer",
+      };
+      delete h.connection;
+      if (h["set-cookie"])
+        h["set-cookie"] = h["set-cookie"].filter(
+          (v) => !v.startsWith(cookie + "="),
+        );
+      res.writeHead(incoming.statusCode, h);
+      incoming.pipe(res);
+    });
+    out.on("upgrade", (response, peer, initial) => {
+      if (!upgrade || res.destroyed || authorized(req) !== seat) {
+        peer.destroy();
+        res.destroy();
+        return;
+      }
+      const lines = [
+        "HTTP/1.1 101 Switching Protocols",
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+      ];
+      for (const k of ["sec-websocket-accept", "sec-websocket-protocol"])
+        if (response.headers[k]) lines.push(k + ": " + response.headers[k]);
+      res.write(lines.join("\r\n") + "\r\n\r\n");
+      if (initial.length) res.write(initial);
+      if (head.length) peer.write(head);
+      seat.connections.add(res);
+      res.on("error", () => peer.destroy());
+      peer.on("error", () => res.destroy());
+      res.once("close", () => {
+        seat.connections.delete(res);
+        peer.destroy();
+      });
+      peer.once("close", () => res.destroy());
+      res.pipe(peer).pipe(res);
+    });
+    if (upgrade) out.end();
+    else req.pipe(out);
+  }
+  const listener = http.createServer((req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (req.url === "/_seat/" && req.method === "GET") {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      return res.end(claimPage);
+    }
+    const deny = () => res.writeHead(403).end();
+    if (req.headers.origin && req.headers.origin !== publicOrigin)
+      return deny();
+    if (req.url.startsWith("/_seat/")) {
+      expire();
+      if (req.method !== "POST" || req.headers.origin !== publicOrigin)
+        return deny();
+      const seat = [...seats.values()].find(
+        (s) =>
+          s.ticket && s.expiresAt > now() && req.headers["x-seat"] === s.ticket,
+      );
+      if (!seat) return deny();
+      seat.ticket = null;
+      seat.key = secret();
+      for (const conn of seat.connections) conn.destroy();
+      res.setHeader(
+        "Set-Cookie",
+        cookie +
+          "=" +
+          seat.key +
+          "; Secure; HttpOnly; SameSite=None; Partitioned; Path=/",
+      );
+      res.setHeader("Content-Type", "application/json");
+      return res.end(JSON.stringify({ path: seat.path }));
+    }
+    const seat = authorized(req);
+    if (!seat || !/^\/(?!\/)/.test(req.url)) return deny();
+    proxy(req, res, undefined, seat);
+  });
+  listener.on("upgrade", (req, socket, head) => {
+    socket.on("error", () => {});
+    const seat = authorized(req);
+    if (
+      !seat ||
+      req.headers.origin !== publicOrigin ||
+      req.headers.upgrade?.toLowerCase() !== "websocket" ||
+      !/^\/(?!\/)/.test(req.url)
+    )
+      return socket.destroy();
+    proxy(req, socket, head, seat);
+  });
+  let timer;
+  listener.on("listening", () => {
+    timer = setInterval(expire, 1000);
+    timer.unref();
+  });
+  listener.on("close", () => clearInterval(timer));
+  return {
+    ...provider,
+    publicOrigin,
+    listener,
+    port: config.port,
+    shutdown() {
+      reset();
+      clearInterval(timer);
+      if (listener.listening) listener.close();
+    },
+    async createSession(args) {
+      expire();
+      if (active)
+        throw Object.assign(Error("Dedicated game server occupied"), {
+          status: 409,
+        });
+      active = { until: now() + 45000 };
+      try {
+        const session = await provider.createSession(args);
+        active = { id: session.externalId, until: now() + 45000 };
+        return session;
+      } catch (e) {
+        reset();
+        throw e;
+      }
+    },
+    async issueLaunch(args) {
+      expire();
+      if (!args.userId || active?.id !== args.externalId)
+        throw Error("Session unavailable");
+      const { url, embeddable } = await provider.issueLaunch(args);
+      const target = new URL(url);
+      if (target.origin !== publicOrigin || active?.id !== args.externalId)
+        throw Error("Invalid target");
+      const seat = seats.get(args.userId) || { connections: new Set() };
+      Object.assign(seat, {
+        path: target.pathname + target.search + target.hash,
+        ticket: secret(),
+        expiresAt: now() + 30000,
+        until: now() + 45000,
+      });
+      seats.set(args.userId, seat);
+      return {
+        url: publicOrigin + "/_seat/#" + seat.ticket,
+        expiresAt: seat.expiresAt,
+        embeddable,
+      };
+    },
+    async renewParticipants({ externalId, users }) {
+      expire();
+      if (!active) active = { id: externalId };
+      if (active.id !== externalId) return;
+      active.until = now() + 45000;
+      for (const [user, seat] of seats)
+        if (users.includes(user)) seat.until = active.until;
+        else revoke(user);
+    },
+    async revokeParticipant({ externalId, userId }) {
+      if (active?.id === externalId) revoke(userId);
+      return { ok: true };
+    },
+    async closeSession(args) {
+      if (active?.id === args.externalId) reset();
+      return provider.closeSession(args);
+    },
+  };
+};

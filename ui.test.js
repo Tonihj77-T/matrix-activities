@@ -38,6 +38,7 @@ test(
         ISSUERS: '{"local":"https://local"}',
         FRAMES: "https://client.local",
         ROOMS: room,
+        VTT_UPSTREAM: "http://vtt.internal",
         VTT_URL: "https://vtt.local",
         CALL_URL: callUrl,
         CALL_ORIGINS: "https://call.local",
@@ -54,6 +55,7 @@ test(
           })),
         });
       },
+      { accessEphemeral: true },
     );
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
     const localOrigin = "http://127.0.0.1:" + server.address().port;

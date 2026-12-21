@@ -86,7 +86,7 @@ test("remote providers (GameNest, VTT, Scribble.rs, Generic HTTP) load, validate
         seatProtocol: 2,
       });
     }
-    if (url === "https://scribbl.example.org/v1/lobby") {
+    if (url === "http://scribbl.internal/v1/lobby") {
       assert.equal(opts.method, "POST");
       assert.ok(String(opts.body).includes("public=false"));
       return new Response("", {
@@ -114,7 +114,9 @@ test("remote providers (GameNest, VTT, Scribble.rs, Generic HTTP) load, validate
   const providers = loadProviders(
     {
       GAMENEST_URL: "https://gamenest.example.org",
+      VTT_UPSTREAM: "http://vtt.internal",
       VTT_URL: "https://vtt.example.org",
+      SCRIBBL_UPSTREAM: "http://scribbl.internal",
       SCRIBBL_URL: "https://scribbl.example.org",
       PROVIDERS: JSON.stringify([
         {
@@ -168,17 +170,17 @@ test("remote providers (GameNest, VTT, Scribble.rs, Generic HTTP) load, validate
     externalId: vttSess.externalId,
     userId: "@alice:example.org",
   });
-  assert.ok(vttLaunch.url.startsWith("https://vtt.example.org/vtt-"));
+  assert.ok(vttLaunch.url.startsWith("https://vtt.example.org/_seat/#"));
 
   // Scribble.rs private lobby creation + launch
   const scribbl = reg.get("scribbl-de").provider;
   const scSess = await scribbl.createSession({ gameId: "scribbl-de" });
   assert.equal(scSess.externalId, "priv-lobby-99");
-  const scLaunch = await scribbl.issueLaunch({ externalId: scSess.externalId });
-  assert.equal(
-    scLaunch.url,
-    "https://scribbl.example.org/ssrEnterLobby/priv-lobby-99",
-  );
+  const scLaunch = await scribbl.issueLaunch({
+    externalId: scSess.externalId,
+    userId: "@alice:example.org",
+  });
+  assert.ok(scLaunch.url.startsWith("https://scribbl.example.org/_seat/#"));
 
   // Generic HTTP provider rejects untrusted launch origins
   const httpProv = reg.get("custom-party-lobby").provider;

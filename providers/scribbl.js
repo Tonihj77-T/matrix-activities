@@ -93,8 +93,9 @@ function createScribblProvider(config, request = fetch) {
         rounds: String(defaults.rounds),
         max_players: String(spec.max),
         public: "false",
-        clients_per_ip_limit: "4",
+        clients_per_ip_limit: String(spec.max),
         custom_words_per_turn: "3",
+        words_per_turn: "3",
         enable_votekick: "true",
       });
       const res = await request(baseUrl + "/v1/lobby", {
@@ -126,7 +127,7 @@ function createScribblProvider(config, request = fetch) {
           if (match) externalId = match[1];
         }
       }
-      if (!externalId) {
+      if (!/^[a-zA-Z0-9_-]+$/.test(externalId)) {
         throw Object.assign(new Error("Scribble.rs lobby creation failed"), {
           status: 502,
         });
@@ -134,11 +135,8 @@ function createScribblProvider(config, request = fetch) {
       return { externalId, meta: { language: spec.language } };
     },
     async issueLaunch({ externalId }) {
-      const url = baseUrl + "/ssrEnterLobby/" + encodeURIComponent(externalId);
+      const url = baseUrl + "/lobby/" + encodeURIComponent(externalId);
       return { url, embeddable };
-    },
-    async revokeParticipant() {
-      return { ok: true };
     },
     async closeSession() {
       // Scribble.rs automatically reaps empty private lobbies.

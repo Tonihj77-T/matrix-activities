@@ -30,10 +30,15 @@ Für lokale GameNest-Module legt `providers/approved.json` die Git-Revision und 
 
 | Typ | Konfiguration | Funktion |
 | --- | --- | --- |
-| **GameNest mit HTTP-Adapter** | `GAMENEST_URL` (+ optional `GAMENEST_TOKEN`) | Erfordert `GET /api/games`, `POST /api/rooms` mit bestätigter Raum-ID und Beitritt über `?game=…&room=…`. [Installation und Test des mitgelieferten GameNest-Patches](GAMENEST.md). |
-| **VirtualTabletop (VTT)** | `VTT_URL` | Erzeugt nicht erratbare 128-Bit-Private-Rooms für beliebige Brett- und Kartenspiele auf einer VirtualTabletop-Instanz, inklusive Late-Join. |
-| **Scribble.rs** | `SCRIBBL_URL` | Erzeugt private Zeichen- und Ratelobbys (`public=false`) für Deutsch und Englisch (2–24 Personen) mit Late-Join. |
+| **GameNest mit HTTP-Adapter** | `GAMENEST_URL` und `GAMENEST_TOKEN` | Erfordert `GET /api/games`, `POST /api/rooms` mit bestätigter Raum-ID und Beitritt über `?game=…&room=…`. [Installation und Test des mitgelieferten GameNest-Patches](GAMENEST.md). |
+| **VirtualTabletop (VTT)** | `VTT_URL` und `VTT_UPSTREAM` | Erzeugt nicht erratbare 128-Bit-Private-Rooms für beliebige Brett- und Kartenspiele auf einer VirtualTabletop-Instanz, inklusive Late-Join. |
+| **Scribble.rs** | `SCRIBBL_URL` und `SCRIBBL_UPSTREAM` | Erzeugt private Zeichen- und Ratelobbys (`public=false`) für Deutsch und Englisch (2–24 Personen) mit Late-Join. |
 | **Offenes HTTP-Protokoll** | `PROVIDERS='[{"type":"http","id":"...","url":"https://...","token":"..."}]'` | Bindet beliebige eigene Spieleplattformen über JSON-REST (`/v1/health`, `/v1/games`, `/v1/sessions`, `/launch`, `/revoke`, `/reconcile`) an. |
+
+**Umstellung von VTT und Scribble.rs**. Pro Plattform eine eigene HTTPS-Domain an den Activities-Container routen. Für VTT ist das Port 3001, für Scribble.rs Port 3002. Der Reverse Proxy muss WebSockets, Cookies und den Header `X-Seat` durchlassen. Die Domain ohne abschließenden Schrägstrich in `VTT_URL` oder `SCRIBBL_URL` eintragen. Das private HTTP-Ziel im isolierten Containernetz steht in `VTT_UPSTREAM` oder `SCRIBBL_UPSTREAM`, zum Beispiel `http://scribble:8080`. Bei JSON-Konfiguration entsprechen diese Felder `url`, `upstream` und `port`.
+
+Den Spielserver ausschließlich über diesen Zugang bereitstellen. Alte Direktzugänge schließen und bestehende Partien vor der Umstellung beenden. Ohne privates Ziel verweigert der Adapter den Start. Jede Instanz ist für einen aktiven Tisch reserviert. Weitere gleichzeitige Tische benötigen getrennte Instanzen. Nach einem Neustart von Activities den Tisch erneut öffnen. Bei blockierten Drittanbieter-Cookies das Spiel in einem eigenen Tab starten.
+
 
 ## Installation mit Docker Compose
 
@@ -54,7 +59,7 @@ Für lokale GameNest-Module legt `providers/approved.json` die Git-Revision und 
 | `ALLOWED_SERVERS`, `DENIED_SERVERS` | Optional. Leerzeichengetrennte Positiv-/Negativlisten (unterstützt `*.domain.tld`) für Auto-Discovery |
 | `MAX_TABLES_PER_ROOM` | Optional. Maximale gleichzeitige Tische pro Raum (`1..32`, Standard `8`) |
 | `ROOM_NOTICES` | Optional. Mit `true` kann der Gastgeber einen offenen Tisch einmalig per Bot ankündigen (Standard `false`) |
-| `GAMENEST_URL`, `GAMENEST_TOKEN`, `VTT_URL`, `SCRIBBL_URL`, `PROVIDERS` | Optional. Anbindung externer Spiele-Provider (ausschließlich HTTPS) |
+| `GAMENEST_URL`, `GAMENEST_TOKEN`, `VTT_URL`, `SCRIBBL_URL`, `PROVIDERS` | Optional. Öffentliche Provider-Adressen über HTTPS, interne Ziele siehe oben |
 | `CALL_URL`, `CALL_ORIGINS` | Optional. Vertrauenswürdige HTTPS-URL/Origins für die integrierte Call-Ansicht (`/call`) neben dem Spiel |
 
 ## Spielen und Call-Integration

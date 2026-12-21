@@ -158,7 +158,9 @@ test("Multi-table room, 3-player leave resilience, host migration, remote provid
   const server = gateway(
     {
       ...env,
+      VTT_UPSTREAM: "http://vtt.internal",
       VTT_URL: "https://vtt.example.org",
+      SCRIBBL_UPSTREAM: "http://scribbl.internal",
       SCRIBBL_URL: "https://scribbl.example.org",
       CALL_URL: "https://call.example.org/room",
       CALL_ORIGINS: "https://call.example.org",
@@ -177,16 +179,13 @@ test("Multi-table room, 3-player leave resilience, host migration, remote provid
           sub: url.includes("alice") ? alice : bob,
         });
       }
-      if (url === "https://scribbl.example.org/v1/lobby") {
+      if (url === "http://scribbl.internal/v1/lobby") {
         return new Response("", {
           status: 302,
           headers: { location: "/ssrEnterLobby/sc-room-7" },
         });
       }
-      if (
-        url.startsWith("https://vtt.example.org/state/") &&
-        o.method === "PUT"
-      ) {
+      if (url.startsWith("http://vtt.internal/state/") && o.method === "PUT") {
         closedCount++;
         return Response.json({ ok: true });
       }
@@ -203,6 +202,7 @@ test("Multi-table room, 3-player leave resilience, host migration, remote provid
       return Response.json({ ok: true });
     },
     {
+      accessEphemeral: true,
       discovery: {
         lookup: async () => [{ address: "93.184.216.34" }],
         resolveSrv: async () => {
@@ -251,7 +251,7 @@ test("Multi-table room, 3-player leave resilience, host migration, remote provid
   // Carol late-joins the running VTT session and gets her own launch URL!
   t2 = (await post("join", { id: t2.id, revision: t2.revision }, C)).table;
   const launchC = await post("launch", { id: t2.id }, C);
-  a.ok(launchC.url.startsWith("https://vtt.example.org/vtt-"));
+  a.ok(launchC.url.startsWith("https://vtt.example.org/_seat/#"));
   a.equal(launchC.embeddable, true);
 
   // Host Bob leaves the running VTT session -> host migrates to Carol, session stays alive!

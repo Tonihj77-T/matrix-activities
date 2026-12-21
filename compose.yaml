@@ -16,13 +16,15 @@ services:
       MAX_TABLES_PER_ROOM: ${MAX_TABLES_PER_ROOM:-8}
       GAMENEST_URL: ${GAMENEST_URL:-}
       GAMENEST_TOKEN: ${GAMENEST_TOKEN:-}
+      VTT_UPSTREAM: ${VTT_UPSTREAM:-}
+      SCRIBBL_UPSTREAM: ${SCRIBBL_UPSTREAM:-}
       VTT_URL: ${VTT_URL:-}
       SCRIBBL_URL: ${SCRIBBL_URL:-}
       PROVIDERS: ${PROVIDERS:-}
       CALL_URL: ${CALL_URL:-}
       CALL_ORIGINS: ${CALL_ORIGINS:-}
       TRUST_PROXY: ${TRUST_PROXY:-false}
-    expose: ["3000"]
+    expose: ["3000","3001","3002"]
     ports: ["127.0.0.1:13000:3000"]
     volumes: ["data:/data"]
     cap_drop: [ALL]

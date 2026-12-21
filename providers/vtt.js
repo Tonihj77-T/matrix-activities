@@ -120,9 +120,6 @@ function createVttProvider(config, request = fetch) {
       url.hash = "player=" + encodeURIComponent(name);
       return { url: url.href, embeddable };
     },
-    async revokeParticipant() {
-      return { ok: true };
-    },
     async closeSession({ externalId }) {
       await request(baseUrl + "/state/" + encodeURIComponent(externalId), {
         method: "PUT",
