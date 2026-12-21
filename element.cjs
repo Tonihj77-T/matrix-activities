@@ -1,9 +1,28 @@
 const path = require("node:path");
-module.exports = async function element(p, { room, u, local, desktop }) {
+module.exports = async function element(p, { room, u, local, desktop, call }) {
   const host = desktop ? "vector://vector" : "https://host.test";
   const root = path.resolve(process.env.ELEMENT_DIR || ".");
   const hs = "https://matrix.test";
   await p.route(hs + "/**", async (route) => {
+    if (call && route.request().url().includes("/rtc/transports"))
+      return route.fulfill({
+        json: {
+          rtc_transports: [
+            { type: "livekit", livekit_service_url: "https://rtc.test" },
+          ],
+        },
+        headers: { "access-control-allow-origin": "*" },
+      });
+    if (call && route.request().url().includes(".well-known"))
+      return route.fulfill({
+        json: {
+          "m.homeserver": { base_url: hs },
+          "org.matrix.msc4143.rtc_foci": [
+            { type: "livekit", livekit_service_url: "https://rtc.test" },
+          ],
+        },
+        headers: { "access-control-allow-origin": "*" },
+      });
     try {
       const response = await route.fetch({
         url: route.request().url().replace(hs, local),
@@ -17,6 +36,12 @@ module.exports = async function element(p, { room, u, local, desktop }) {
   if (!desktop)
     await p.route(host + "/**", async (route) => {
       const { pathname } = new URL(route.request().url());
+      if (call && pathname === "/widgets/element-call/config.json")
+        return route.fulfill({
+          json: { livekit: { livekit_service_url: "https://rtc.test" } },
+        });
+      if (pathname === "/widgets/element-call/")
+        return route.fulfill({ path: path.join(root, pathname, "index.html") });
       if (pathname.startsWith("/config"))
         return route.fulfill({
           json: {
@@ -24,6 +49,14 @@ module.exports = async function element(p, { room, u, local, desktop }) {
               "m.homeserver": { base_url: hs, server_name: "test.local" },
             },
             disable_guests: true,
+            ...(call
+              ? {
+                  element_call: {
+                    use_exclusively: true,
+                    url: host + "/widgets/element-call/",
+                  },
+                }
+              : {}),
             disable_custom_urls: true,
             default_country_code: "DE",
             integrations_ui_url: "",
@@ -64,6 +97,7 @@ module.exports = async function element(p, { room, u, local, desktop }) {
     await p.reload();
     await p.evaluate((room) => (location.hash = "/room/" + room), room);
   } else await p.goto(host + "/#/room/" + room);
+  if (call) return;
   await p
     .getByText(/Matrix Activities widget added/)
     .first()

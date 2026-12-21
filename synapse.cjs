@@ -30,6 +30,13 @@ async function main() {
     a,
   );
   for (const u of [b, bot]) await mx("join/" + encodeURIComponent(room), {}, u);
+  if (process.env.RTC_QA) {
+    const path =
+      "rooms/" + encodeURIComponent(room) + "/state/m.room.power_levels";
+    const powers = await mx(path, undefined, a, "GET");
+    powers.users[b.user_id] = 50;
+    await mx(path, powers, a, "PUT");
+  }
   const sable = process.env.SABLE_DIR
     ? await require("./sable.cjs").serve(local)
     : null;
@@ -72,16 +79,25 @@ async function main() {
       executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
       args: [
         "--no-sandbox",
+        ...(process.env.RTC_QA
+          ? [
+              "--use-fake-device-for-media-stream",
+              "--use-fake-ui-for-media-stream",
+              "--autoplay-policy=no-user-gesture-required",
+            ]
+          : []),
         ...(sable
           ? ["--ignore-certificate-errors-spki-list=" + sable.pin]
           : []),
       ],
     });
-    async function signIn(u, width, widget = false) {
+    async function signIn(u, width, widget = false, context) {
       const p =
         widget && desktop
           ? desktop.contexts()[0].pages()[0]
-          : await browser.newPage({ viewport: { width, height: 800 } });
+          : context
+            ? await context.newPage()
+            : await browser.newPage({ viewport: { width, height: 800 } });
       if (widget && desktop) {
         assert.ok(
           p &&
@@ -209,17 +225,25 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       return p;
     }
 
+    const call = process.env.RTC_QA
+      ? await require("./rtc.cjs")({ browser, local, room, a, b })
+      : null;
     if (!real) {
       await signIn(a, 700, true);
       console.log("Cross-origin Widget API passed");
     }
     const [one, two] = await Promise.all([
-      real ? signIn(a, 1280, true) : signIn(a, 390),
-      signIn(b, 980),
+      call
+        ? signIn(a, 1280, false, call.contexts[0])
+        : real
+          ? signIn(a, 1280, true)
+          : signIn(a, 390),
+      signIn(b, 980, false, call?.contexts[1]),
     ]);
     await one.getByText("Vier in einer Reihe").click();
     await two.getByText("Beitreten").click();
     await one.getByText("Starten").click();
+    await call?.check("game started");
     for (let n = 0; n < 7; n++) {
       const p = n % 2 ? two : one;
       await p.getByText("Du bist dran").waitFor();
@@ -230,11 +254,14 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       if (n === (real ? 3 : 2)) {
         await p.getByText(/Am Zug/).waitFor();
         await p.reload();
+        await call?.check("mid-game reload");
       }
     }
     await two.getByText("Gewonnen hat " + a.user_id).waitFor();
+    await call?.check("game won");
     await one.getByText("Tisch schließen").click();
     await two.getByText("Spiel auswählen").waitFor();
+    await call?.check("table closed");
     console.log(
       "Synapse OpenID, two Chromium sessions, reconnect and win passed",
     );

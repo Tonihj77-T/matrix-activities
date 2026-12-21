@@ -1,11 +1,12 @@
 # Kompatibilität und Testgrenzen
 
-Stand 20. Dezember 2026, Debian 13 (amd64), Node 24.22.3. Für Browserläufe wurde Chromium 156.0.8078.79 verwendet. Der jeweilige Commit bezeichnet den getesteten Funktionsstand. Die Version der aufgelisteten GameNest-Module ist `8f3fa73cf803fcaeedd24434c89c3929f0040be5`. Wilde Acht nutzt miaoda-game-crazy-eights-rules 0.3.2. Die genauen Startbefehle stehen in der [Installations- und Testanleitung](README.md).
+Stand 21. Dezember 2026, Debian 13 (amd64), Node 24.22.3. Für Browserläufe wurde Chromium 156.0.8078.79 verwendet. Der jeweilige Commit bezeichnet den getesteten Funktionsstand. Die Version der aufgelisteten GameNest-Module ist `8f3fa73cf803fcaeedd24434c89c3929f0040be5`. Wilde Acht nutzt miaoda-game-crazy-eights-rules 0.3.2. Die genauen Startbefehle stehen in der [Installations- und Testanleitung](README.md).
 
 ## Geprüfte Kombinationen
 
 | Client und Plattform | Homeserver | Modus | Geprüfte Funktion | Ergebnis | Stand |
 | --- | --- | --- | --- | --- | --- |
+| Element Web 1.12.38 mit Element Call, Chromium | Synapse 1.167.1, LiveKit Server 1.14.1 | MatrixRTC, Browser-Spiel parallel | In beiden Richtungen dekodiertes Video und Audio mit Signal während der Partie und nach dem Schließen des Tisches | Bestanden | 21.12.2026, rtc-test.sh |
 | Element Desktop 1.12.38, Linux unter Xvfb | Synapse 1.167.1 | Widget, ohne Call | Rechtefreigabe, OpenID, Vier in einer Reihe gegen Chromium, Neuladen der Gegenseite, Sieg, Lobby | Bestanden | 04af94c |
 | Sable Web 26.12.3, Chromium | Synapse 1.167.1 | Widget, ohne Call | Passwortanmeldung, Widget öffnen, OpenID, Vier in einer Reihe gegen Chromium bis zum Sieg, Lobby | Bestanden | fb78887 |
 | Element Web 1.12.38, Chromium | Synapse 1.167.1 | Widget, ohne Call | Rechtefreigabe, OpenID, Vier in einer Reihe gegen Chromium bis zum Sieg, Lobby | Bestanden | 2b33a41 |
@@ -21,6 +22,20 @@ Stand 20. Dezember 2026, Debian 13 (amd64), Node 24.22.3. Für Browserläufe wur
 - Bei fehlendem Platz im Client kann ein angemeldetes Widget den Tisch im Browser öffnen. Die Rückkehr erfolgt über dasselbe Matrix-Konto. Ohne Widget funktioniert die Bot-Bestätigung nur in unverschlüsselten Räumen. Der Launcher steuert weder Kamera noch Mikrofon.
 - Nicht getestet sind insbesondere physische iOS- und Android-Geräte, Firefox, Safari, Element Desktop unter macOS oder Windows, Sable als native App und gleichzeitiges Screen-Sharing. Eine schmale Chromium-Ansicht belegt keine Kompatibilität mit einem mobilen Betriebssystem.
 
-## Noch erforderlicher Nachweis für MatrixRTC
+## Lokale MatrixRTC-Prüfung
+
+Zwei isolierte Chromium-Kontexte öffneten denselben Synapse-Raum in Element Web und traten demselben Element-Call-Gruppenanruf bei. Die Spieloberfläche lief in je einem zweiten Tab desselben Browserkontexts. Für den Test erhielt der zweite Benutzer im temporären Raum Moderationsrechte. Chromium erzeugte die beiden Kamera- und Mikrofonquellen. Die RTC-Diensterkennung und Tokenausgabe wurden im Test bereitgestellt. LiveKit leitete die Medien weiter. Die Messwerte stammen direkt aus den eingehenden WebRTC-Streams im Element-Call-Frame.
+
+| Messpunkt | Dekodierte Bilder A / B | Empfangene Audio-Samples A / B |
+| --- | ---: | ---: |
+| Anruf verbunden | 4 / 42 | 80.640 / 114.720 |
+| Partie gestartet | 119 / 142 | 343.200 / 377.280 |
+| Spieltab nach Zug vier neu geladen | 256 / 284 | 743.520 / 779.040 |
+| Sieg nach Zug sieben | 358 / 386 | 1.042.560 / 1.076.640 |
+| Tisch geschlossen | 413 / 440 | 1.177.440 / 1.211.520 |
+
+Die kumulierte Audioenergie stieg an jedem Messpunkt auf beiden Seiten. Die Prüfung deckt den parallelen Betrieb im Browser ab. Sie bewertet weder subjektive Sprachqualität noch den Platz für Spiel und Kamerakacheln im selben Fenster. Für kleine Bildschirme kann der Nutzer das Widget über die Browser-Übergabe öffnen. Das Spiel benötigt keinen Zugriff auf die laufende Medienverbindung.
+
+## Zusätzliche Prüfung im Zielnetz
 
 In einem privaten Test­raum mit zwei voneinander getrennten Geräten den RTC-Anruf starten. Beide Teilnehmer prüfen jeweils das empfangene Bild und die empfangene Stimme der Gegenseite. Währenddessen einen Tisch öffnen, beiden Sitzen mehrere Züge ermöglichen, das Widget neu öffnen und die Partie beenden. Nach jedem Wechsel erneut beide Medienrichtungen prüfen. Bei Problemen die getesteten Versionen, RTC-Betriebsart, betroffene Richtung, Zeitpunkt und den letzten erfolgreichen Schritt festhalten. Keine Tokens, Raum-IDs, privaten Hände oder Medienaufzeichnungen ins Repository übernehmen.

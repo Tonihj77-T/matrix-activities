@@ -68,7 +68,8 @@ Der Integrationstest erzeugt einen temporären Synapse mit lokaler Registrierung
 Die [Kompatibilitätsmatrix](COMPATIBILITY.md) enthält die getesteten Versionen, Kombinationen und offenen Medienprüfungen.
 
 - Lokal geprüft wurden fünf Regelmodule, private Ansichten, Synapse-OpenID, Browser-Bestätigung, Widget-Handshake mit Testhost, zwei getrennte Browser mit 390 und 980 Pixel Breite, Neuladen, Sieg und Rückkehr zur Lobby bei Vier in einer Reihe.
-- Noch offen sind bidirektionales MatrixRTC-Audio und Video, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
+- Im lokalen MatrixRTC-Test empfingen beide Element-Web-Clients Audio und Video während einer vollständigen Partie in separaten Tabs.
+- Noch offen sind der Medientest auf dem externen Tuwunel-System, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
 - VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
 
 Siehe [Betrieb und Sicherheit](SECURITY.md), [Herkunft](NOTICE) und [Lizenz](LICENSE).
@@ -153,3 +154,22 @@ element-desktop --user-data-dir="$(mktemp -d)" --remote-debugging-port=0
 ```
 
 In einem zweiten Terminal nach `npm run build` den von Element ausgegebenen DevTools-Port als `QA_DESKTOP_PORT` setzen und `./integration.sh` ausführen. ELEMENT_DIR und SABLE_DIR dabei nicht setzen. Anschließend den Testprozess schließen und das temporäre Profil entfernen.
+
+### MatrixRTC beim Spielen testen
+
+Der Test verwendet zwei Element-Web-Sitzungen mit dem eingebetteten Element Call, einen lokalen Synapse, einen echten LiveKit-Server und zwei Spieltabs. Chromium liefert synthetische Kamera- und Mikrofonquellen. Die Testumgebung stellt die RTC-Diensterkennung und einen lokalen Autorisierungsendpunkt über Playwright bereit. Dieser prüft den OpenID-Nachweis bei Synapse sowie die erwartete Benutzer-, Geräte- und Raum-ID. Er ist ausschließlich im Test aktiv. Der produktive Launcher erhält keine LiveKit-Schlüssel.
+
+Für Linux amd64 zunächst den oben beschriebenen Element-Web-Build 1.12.38 entpacken und ELEMENT_DIR auf das Verzeichnis mit index.html setzen. Benötigt werden Node 24, Chromium, Docker, curl, OpenSSL, Bash und freie Ports 17880–17882 in einer isolierten Testumgebung.
+
+```bash
+set -e
+lk=$(mktemp -d)
+curl -fLsS https://github.com/livekit/livekit/releases/download/v1.14.1/livekit_1.14.1_linux_amd64.tar.gz -o "$lk/server.tgz"
+echo "29343c0fec9fd0ef87e68fd339eb7aae4b8c9c22217db7b5695bb0290f91eb54  $lk/server.tgz" | sha256sum -c
+tar -xzf "$lk/server.tgz" -C "$lk" livekit-server
+npm ci --ignore-scripts
+npm run build
+LIVEKIT_BIN="$lk/livekit-server" ELEMENT_DIR="$web" ./rtc-test.sh
+```
+
+Der Test öffnet die Partie in einem weiteren Tab pro Teilnehmer. Beim Verbindungsaufbau, nach dem Spielstart, beim Neuladen während der Partie, nach dem Sieg und nach dem Schließen des Tisches prüft er die WebRTC-Empfangsstatistiken beider Anrufteilnehmer. Die Anzahl dekodierter Videobilder, empfangener Audio-Samples und die Audioenergie müssen jeweils steigen. Die Ausgabe enthält Messwerte, keine Aufnahmen. Dieser Test prüft keine externen TURN-Server, physischen Geräte oder föderierten Medienrechte.
