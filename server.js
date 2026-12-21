@@ -84,6 +84,97 @@ function gateway(env, request = fetch) {
     return m;
   }
   const login = (data) => ({ token: issue("session", data, 3600), ...data });
+  async function requirePlainRoom(room) {
+    const encryption = await request(
+      roomUrl(room) + "/state/m.room.encryption",
+      {
+        redirect: "error",
+        headers: { Authorization: "Bearer " + BOT_TOKEN },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    check(
+      encryption.status === 404 &&
+        (await encryption.json()).errcode === "M_NOT_FOUND",
+      412,
+    );
+  }
+  const notices = env.ROOM_NOTICES === "true";
+  const pending = new Set();
+  const titles = {
+    eights: "Wilde Acht",
+    connect4: "Vier in einer Reihe",
+    chess: "Schach",
+    reversi: "Reversi",
+    oldmaid: "Jokerjagd",
+  };
+  function announced(room, id) {
+    return !!db
+      .prepare("SELECT 1 FROM keys WHERE k=? AND kind='notice' AND expiry>?")
+      .get(hash("notice:" + room + ":" + id), Date.now());
+  }
+  async function announce(room, user, t, b, key) {
+    check(notices && t?.players[0] === user, 403);
+    check(t.id === b.id && !t.state && t.revision === b.revision, 409);
+    if (announced(room, t.id)) return {};
+    check(!pending.has(room), 429);
+    pending.add(room);
+    try {
+      const rate = hash("notice-rate:" + room);
+      check(
+        !db
+          .prepare("SELECT 1 FROM keys WHERE k=? AND expiry>?")
+          .get(rate, Date.now()),
+        429,
+      );
+      await requirePlainRoom(room);
+      const powers = await get(roomUrl(room) + "/state/m.room.power_levels");
+      const threshold =
+        powers.events?.["m.room.message"] ?? powers.events_default ?? 0;
+      check(
+        [user, BOT_ID].every(
+          (id) =>
+            (powers.users?.[id] ?? powers.users_default ?? 0) >= threshold,
+        ),
+        422,
+      );
+      lookup("session", key);
+      const active = db
+        .prepare("SELECT data FROM rooms WHERE room=? AND expiry>?")
+        .get(room, Date.now());
+      check(active && active.data === JSON.stringify(t), 409);
+      const link = new URL("/", ORIGIN);
+      link.searchParams.set("roomId", room);
+      const sent = await request(
+        roomUrl(room) + "/send/m.room.message/activities-" + t.id,
+        {
+          method: "PUT",
+          redirect: "error",
+          signal: AbortSignal.timeout(6000),
+          headers: {
+            Authorization: "Bearer " + BOT_TOKEN,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            msgtype: "m.notice",
+            body: "Matrix Activities · " + titles[t.game] + " · " + link.href,
+            "m.mentions": {},
+          }),
+        },
+      );
+      check(sent.ok, 502);
+      db.prepare("INSERT OR REPLACE INTO keys VALUES(?,?,?,?)").run(
+        rate,
+        "notice",
+        "{}",
+        Date.now() + 60000,
+      );
+      issue("notice", {}, 86400, "notice:" + room + ":" + t.id);
+      return {};
+    } finally {
+      pending.delete(room);
+    }
+  }
   async function api(action, b, key) {
     if (action === "openid" || action === "challenge") {
       const { room, user } = b;
@@ -113,19 +204,7 @@ function gateway(env, request = fetch) {
       const join = (await members(room)).get(user);
       check(join, 403);
       if (action === "openid") return login({ user, room, join });
-      const encryption = await request(
-        roomUrl(room) + "/state/m.room.encryption",
-        {
-          redirect: "error",
-          headers: { Authorization: "Bearer " + BOT_TOKEN },
-          signal: AbortSignal.timeout(5000),
-        },
-      );
-      check(
-        encryption.status === 404 &&
-          (await encryption.json()).errcode === "M_NOT_FOUND",
-        412,
-      );
+      await requirePlainRoom(room);
       const command = "!activities " + secret().slice(0, 22);
       return {
         command,
@@ -190,6 +269,7 @@ function gateway(env, request = fetch) {
       db.prepare("DELETE FROM rooms WHERE room=?").run(room);
       t = null;
     }
+    if (action === "announce") return announce(room, user, t, b, key);
     if (action !== "status") {
       t = act(t, user, { ...b, action }, moderator);
       if (t) {
@@ -202,7 +282,19 @@ function gateway(env, request = fetch) {
       } else db.prepare("DELETE FROM rooms WHERE room=?").run(room);
     }
     if (t) delete t.joins;
-    return { user, room, catalog, table: view(t, user) };
+    return {
+      user,
+      room,
+      catalog,
+      table: view(t, user),
+      canAnnounce: !!(
+        notices &&
+        t &&
+        !t.state &&
+        t.players[0] === user &&
+        !announced(room, t.id)
+      ),
+    };
   }
   const limits = new Map();
   const timer = setInterval(() => {

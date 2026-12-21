@@ -266,6 +266,38 @@ function draw() {
         btn(T("Beitreten", "Join"), () => sync("join"), root, "primary");
       if (i === 0 && t.players.length > 1)
         btn(T("Starten", "Start"), () => sync("start"), root, "primary");
+      if (current.canAnnounce)
+        btn(T("Im Raum ankündigen", "Announce in room"), async () => {
+          if (
+            !confirm(
+              T(
+                "Der Bot veröffentlicht Spielname und Raumlink im Matrix-Raum. Senden?",
+                "The bot will post the game title and room link in this Matrix room. Send?",
+              ),
+            )
+          )
+            return;
+          try {
+            await api("announce", { id: t.id, revision: t.revision });
+            await sync();
+            notice.textContent = T(
+              "Ankündigung gesendet.",
+              "Announcement sent.",
+            );
+          } catch (e) {
+            if (e.status === 412)
+              notice.textContent = T(
+                "Keine Ankündigungen in verschlüsselten Räumen.",
+                "Announcements are disabled in encrypted rooms.",
+              );
+            else if (e.status === 422)
+              notice.textContent = T(
+                "Du und der Bot brauchen Schreibrechte.",
+                "You and the bot need permission to send messages.",
+              );
+            else throw e;
+          }
+        });
       if (i >= 0) {
         const link = new URL("/", location.origin);
         link.searchParams.set("roomId", room);

@@ -29,6 +29,7 @@ Für Coolify das Git-Repository als Dockerfile-Anwendung mit internem Port 3000 
 | HOMESERVER | Client-API-Origin des Bots |
 | BOT_ID, BOT_TOKEN | Vollständige Matrix-ID und Secret desselben Bot-Geräts |
 | ROOMS | Erlaubte interne Raum-IDs, durch Leerzeichen getrennt. Keine Aliasse |
+| ROOM_NOTICES | Optional. Mit `true` kann der Gastgeber den offenen Tisch einmal per Bot ankündigen. Standardwert `false`. |
 | FRAMES | Vertrauenswürdige HTTPS-Origins der einbettenden Clients, durch Leerzeichen getrennt. Für Element Desktop optional vector://vector hinzufügen |
 | ISSUERS | JSON-Zuordnung von MXID-Servernamen zu geprüften HTTPS-Föderationsendpunkten für OpenID |
 
@@ -45,6 +46,8 @@ https://activities.example.org/widget?widgetId=$matrix_widget_id&roomId=$matrix_
 „Mit Matrix anmelden“ anklicken und OpenID bestätigen. Für den Wechsel aus dem Widget „Im Browser fortsetzen“ und innerhalb einer Minute „Jetzt öffnen“ wählen. Bei blockiertem Drittanbieter-Speicher muss man sich nach einem Neuladen des Widgets neu anmelden. Der bisherige Sitz bleibt an die Matrix-ID gebunden.
 
 Ohne Widget die Domain im Browser öffnen, Raum-ID und Matrix-ID eingeben und den selbst angeforderten Befehl innerhalb von zwei Minuten im selben unverschlüsselten Raum senden. Danach „Gesendet, anmelden“ wählen. **Niemals Befehle anderer Personen zur Anmeldung kopieren.** Die Nachricht bleibt im Raum sichtbar. Der Browser behält einen zweiten, geheimen Nachweis. In verschlüsselten Räumen ist dieser Weg gesperrt.
+
+Bei aktivierten Raumankündigungen kann der Gastgeber vor Spielbeginn „Im Raum ankündigen“ wählen und den Versand bestätigen. Der Bot veröffentlicht Spielname und Raumlink als Nachricht ohne Erwähnungen. Nur in unverschlüsselten Räumen mit Schreibrecht für Gastgeber und Bot. Höchstens eine Nachricht pro Tisch und eine pro Minute im selben Raum. Die Nachricht bleibt nach Spielende im Verlauf. Der Link öffnet die aktuelle Lobby und erteilt keine Zugriffsrechte.
 
 Eine Person wählt ein Spiel. Die anderen öffnen dieselbe Lobby und treten bei. Der Gastgeber startet. Abmelden oder Tab schließen gibt den Sitz nicht frei. Wer eine laufende Partie verlässt, beendet sie für alle. Ein Moderator mit Kick-Recht kann einen verwaisten Tisch schließen.
 
@@ -70,7 +73,7 @@ Die [Kompatibilitätsmatrix](COMPATIBILITY.md) enthält die getesteten Versionen
 - Lokal geprüft wurden fünf Regelmodule, private Ansichten, Synapse-OpenID, Browser-Bestätigung, Widget-Handshake mit Testhost, zwei getrennte Browser mit 390 und 980 Pixel Breite, Neuladen, Sieg und Rückkehr zur Lobby bei Vier in einer Reihe.
 - Im lokalen MatrixRTC-Test empfingen beide Element-Web-Clients Audio und Video während einer vollständigen Partie in separaten Tabs.
 - Noch offen sind der Medientest auf dem externen Tuwunel-System, physische Mobilgeräte, Lasttests und Wiederherstellung im Zielsystem sowie unabhängige Sicherheits- und Rechteprüfung.
-- VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
+- VTT, weitere Party-Provider, native Call-Schaltflächen, Zuschauer und automatische Bot-Ankündigungen ohne Nutzeraktion sind nicht enthalten. Die Spiele laufen serverseitig im gleichen Prozess. Es gibt keine eigenständigen Provider-Ports oder Launch-Tickets.
 
 Siehe [Betrieb und Sicherheit](SECURITY.md), [Herkunft](NOTICE) und [Lizenz](LICENSE).
 

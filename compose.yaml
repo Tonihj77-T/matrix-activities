@@ -9,6 +9,7 @@ services:
       ISSUERS: ${ISSUERS:?}
       FRAMES: ${FRAMES:?}
       ROOMS: ${ROOMS:?}
+      ROOM_NOTICES: ${ROOM_NOTICES:-false}
     expose: ["3000"]
     ports: ["127.0.0.1:13000:3000"]
     volumes: ["data:/data"]

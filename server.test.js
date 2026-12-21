@@ -19,13 +19,25 @@ const env = {
 test("Matrix authentication, room access, handoff and concurrent seats", async (t) => {
   let users = [alice, bob, bot],
     command = "";
-  const server = gateway(env, async (url, o) => {
+  const notices = [];
+  let encrypted = false,
+    writeLevel = 0;
+  const server = gateway({ ...env, ROOM_NOTICES: "true" }, async (url, o) => {
     a.equal(o.redirect, "error");
     if (url.includes("userinfo")) {
       a.equal(o.headers.Authorization, undefined);
       return Response.json({ sub: url.endsWith("alice") ? alice : bob });
     }
     a.equal(o.headers.Authorization, "Bearer test");
+    if (url.includes("/send/")) {
+      a.equal(o.method, "PUT");
+      notices.push(JSON.parse(o.body));
+      return Response.json({ event_id: "$test" });
+    }
+    if (url.includes("power_levels"))
+      return Response.json({ events_default: writeLevel });
+    if (url.includes("encryption") && encrypted)
+      return Response.json({ algorithm: "test" });
     if (url.includes("encryption"))
       return Response.json({ errcode: "M_NOT_FOUND" }, { status: 404 });
     if (url.includes("messages"))
@@ -86,6 +98,24 @@ test("Matrix authentication, room access, handoff and concurrent seats", async (
   await post("status", {}, browser.token, 401);
   await post("redeem", code, "", 401);
   let { table } = await post("create", { game: "connect4" }, A);
+  await post("announce", table, B, 403);
+  encrypted = true;
+  await post("announce", table, A, 412);
+  a.equal(notices.length, 0);
+  encrypted = false;
+  writeLevel = 50;
+  await post("announce", table, A, 422);
+  writeLevel = 0;
+  await post("announce", table, A);
+  await post("announce", table, A);
+  a.deepEqual(notices, [
+    {
+      msgtype: "m.notice",
+      body: "Matrix Activities · Vier in einer Reihe · https://activities.local/?roomId=%21test%3Alocal",
+      "m.mentions": {},
+    },
+  ]);
+  a.equal((await post("status", {}, A)).canAnnounce, false);
   table = (await post("join", table, B)).table;
   await post("start", table, B, 403);
   table = (await post("start", table, A)).table;
@@ -100,6 +130,9 @@ test("Matrix authentication, room access, handoff and concurrent seats", async (
   );
   await post("status", {}, B, 403);
   a.equal((await post("status", {}, A)).table, null);
+  const next = await post("create", { game: "reversi" }, A);
+  await post("announce", next.table, A, 429);
+  a.equal(notices.length, 1);
 });
 test("Element Desktop is opt-in and limited to the exact frame origin", async (t) => {
   for (const FRAMES of [

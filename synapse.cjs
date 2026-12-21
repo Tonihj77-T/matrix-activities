@@ -56,6 +56,7 @@ async function main() {
       ISSUERS: '{"test.local":"https://test.local"}',
       FRAMES: desktop ? "vector://vector" : sable?.host || "https://host.test",
       ROOMS: room,
+      ROOM_NOTICES: "true",
       DB: ":memory:",
     },
     (url, o) => fetch(url.replace("https://test.local", local), o),
@@ -241,6 +242,27 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       signIn(b, 980, false, call?.contexts[1]),
     ]);
     await one.getByText("Vier in einer Reihe").click();
+    if (!real) {
+      one.once("dialog", (dialog) => dialog.accept());
+      await one.getByText("Im Raum ankündigen").click();
+      await one.getByText("Im Raum ankündigen").waitFor({ state: "detached" });
+      const history = await mx(
+        "rooms/" + encodeURIComponent(room) + "/messages?dir=b&limit=10",
+        undefined,
+        b,
+        "GET",
+      );
+      const notices = history.chunk.filter(
+        (e) => e.sender === bot.user_id && e.content?.msgtype === "m.notice",
+      );
+      assert.equal(notices.length, 1);
+      assert.ok(
+        notices[0].content.body.endsWith(
+          origin + "/?" + new URLSearchParams({ roomId: room }),
+        ),
+      );
+      console.log("Room announcement verified");
+    }
     await two.getByText("Beitreten").click();
     await one.getByText("Starten").click();
     await call?.check("game started");
