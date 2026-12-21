@@ -8,13 +8,96 @@ const renderers = new Set([
   "shedding",
   "external",
 ]);
+const categories = new Set([
+  "board",
+  "cards",
+  "party",
+  "tabletop",
+  "drawing",
+  "sandbox",
+]);
+
 function valid(value, message) {
   if (!value) throw Error("Provider configuration: " + message);
 }
+
+function assertHttpsOrigin(origin, context) {
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    valid(false, "invalid HTTPS origin for " + context);
+  }
+  valid(
+    parsed.origin === origin && parsed.protocol === "https:",
+    "origin must be exact https:// origin for " + context,
+  );
+  return origin;
+}
+
+function normalizeGame(game, provider) {
+  const { id: gameId, title, min, max, renderer, category, license } = game;
+  valid(
+    typeof gameId === "string" && identifier.test(gameId),
+    "invalid game id " + gameId,
+  );
+  valid(
+    ["de", "en"].every(
+      (lang) =>
+        typeof title?.[lang] === "string" &&
+        title[lang].trim() &&
+        title[lang].length <= 80,
+    ),
+    "localized title for " + gameId,
+  );
+  valid(
+    Number.isInteger(min) &&
+      Number.isInteger(max) &&
+      min >= 1 &&
+      max >= min &&
+      max <= 64,
+    "seat bounds for " + gameId,
+  );
+  const remote = provider.kind === "remote";
+  valid(
+    renderers.has(renderer) && remote === (renderer === "external"),
+    "incompatible renderer for " + gameId,
+  );
+  valid(
+    categories.has(category) && typeof license === "string" && license.trim(),
+    "category or license for " + gameId,
+  );
+  return Object.freeze({
+    id: gameId,
+    title: Object.freeze({ de: title.de.trim(), en: title.en.trim() }),
+    min,
+    max,
+    renderer,
+    category,
+    license: license.trim(),
+    provider: provider.id,
+    version: provider.version,
+    kind: provider.kind,
+    duration: typeof game.duration === "string" ? game.duration : null,
+    embeddable: remote
+      ? game.embeddable !== undefined
+        ? Boolean(game.embeddable)
+        : provider.capabilities.embeddable !== false
+      : false,
+    lateJoin: remote
+      ? game.lateJoin !== undefined
+        ? Boolean(game.lateJoin)
+        : Boolean(provider.capabilities.lateJoin)
+      : false,
+  });
+}
+
 function registry(providers) {
-  const byGame = new Map(),
-    byProvider = new Map(),
-    catalog = [];
+  const byProvider = new Map();
+  let byGame = new Map();
+  let catalog = Object.freeze([]);
+  const origins = new Set();
+
   for (const provider of providers) {
     const { id, version, capabilities } = provider;
     valid(
@@ -28,11 +111,11 @@ function registry(providers) {
       typeof version === "string" &&
         version.length > 0 &&
         version.length <= 100,
-      "version",
+      "version for " + id,
     );
     valid(
       capabilities?.privateSession === true && capabilities.reconnect === true,
-      "private sessions and reconnect required",
+      "private sessions and reconnect required for " + id,
     );
     const remote = provider.kind === "remote";
     valid(remote || provider.kind === "local", "unknown provider kind");
@@ -51,68 +134,94 @@ function registry(providers) {
     ]) {
       valid(typeof provider[method] === "function", id + " missing " + method);
     }
-    const games = provider.listGames();
-    valid(
-      Array.isArray(games) && games.length && games.length <= 500,
-      "invalid catalog",
-    );
-    for (const game of games) {
-      const { id: gameId, title, min, max, renderer, category, license } = game;
-      valid(
-        typeof gameId === "string" &&
-          identifier.test(gameId) &&
-          !byGame.has(gameId),
-        "invalid or duplicate game " + gameId,
-      );
-      valid(
-        ["de", "en"].every(
-          (lang) =>
-            typeof title?.[lang] === "string" &&
-            title[lang].trim() &&
-            title[lang].length <= 80,
-        ),
-        "localized title for " + gameId,
-      );
-      valid(
-        Number.isInteger(min) &&
-          Number.isInteger(max) &&
-          min >= 1 &&
-          max >= min &&
-          max <= 64,
-        "seat bounds",
-      );
-      valid(
-        renderers.has(renderer) && remote === (renderer === "external"),
-        "incompatible renderer",
-      );
-      valid(
-        ["board", "cards", "party", "tabletop"].includes(category) &&
-          typeof license === "string" &&
-          license.trim(),
-        "category or license",
-      );
-      const entry = Object.freeze({
-        id: gameId,
-        title: { de: title.de, en: title.en },
-        min,
-        max,
-        renderer,
-        category,
-        license,
-        provider: id,
-        version,
-        kind: provider.kind,
-        duration: game.duration || null,
-      });
-      catalog.push(entry);
-      byGame.set(gameId, { entry, provider });
+    if (typeof provider.frameOrigins === "function") {
+      const list = provider.frameOrigins();
+      valid(Array.isArray(list), id + " frameOrigins must return array");
+      for (const o of list) origins.add(assertHttpsOrigin(o, id));
     }
     byProvider.set(id, provider);
   }
+
+  function rebuild(providerGames) {
+    const nextByGame = new Map();
+    const nextCatalog = [];
+    for (const provider of byProvider.values()) {
+      const games = providerGames?.get(provider.id) ?? provider.listGames();
+      valid(
+        Array.isArray(games) && games.length > 0 && games.length <= 500,
+        "invalid catalog for " + provider.id,
+      );
+      for (const raw of games) {
+        const entry = normalizeGame(raw, provider);
+        valid(!nextByGame.has(entry.id), "duplicate game " + entry.id);
+        nextCatalog.push(entry);
+        nextByGame.set(entry.id, { entry, provider });
+      }
+    }
+    byGame = nextByGame;
+    catalog = Object.freeze(nextCatalog);
+  }
+
+  rebuild();
+
   return {
-    catalog: Object.freeze(catalog),
+    get catalog() {
+      return catalog;
+    },
     get: (id) => byGame.get(id),
+    getProvider: (id) => byProvider.get(id),
     providers: [...byProvider.values()],
+    frameOrigins: Object.freeze([...origins]),
+    async refresh() {
+      const updated = new Map();
+      let changed = false;
+      for (const provider of byProvider.values()) {
+        if (typeof provider.discoverGames !== "function") continue;
+        try {
+          const discovered = await provider.discoverGames();
+          if (Array.isArray(discovered) && discovered.length > 0) {
+            updated.set(provider.id, discovered);
+            changed = true;
+          }
+        } catch {
+          // Keep last known catalog if remote discovery temporarily fails.
+        }
+      }
+      if (changed) {
+        try {
+          rebuild(updated);
+        } catch {
+          // Reject malformed dynamic catalog without breaking existing registry.
+        }
+      }
+      return catalog;
+    },
+    async health() {
+      const entries = await Promise.all(
+        [...byProvider.values()].map(async (provider) => {
+          try {
+            const status = await provider.health();
+            return {
+              id: provider.id,
+              kind: provider.kind,
+              version: provider.version,
+              ready: Boolean(status?.ready),
+              games: catalog.filter((g) => g.provider === provider.id).length,
+            };
+          } catch {
+            return {
+              id: provider.id,
+              kind: provider.kind,
+              version: provider.version,
+              ready: false,
+              games: catalog.filter((g) => g.provider === provider.id).length,
+            };
+          }
+        }),
+      );
+      return entries;
+    },
   };
 }
+
 module.exports = registry;

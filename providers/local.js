@@ -1,4 +1,4 @@
-// Adapt the GameNest rule API once per family of moves, never pass raw requests.
+// Adapt local turn-based rule modules once per move family, never pass raw requests.
 function adapt(id, version, manifest, load) {
   const modules = new Map(manifest.map((g) => [g.id, load(g.id)]));
   const entries = manifest.map((game) => {
@@ -21,6 +21,7 @@ function adapt(id, version, manifest, load) {
     capabilities: {
       privateSession: true,
       reconnect: true,
+      leaveWithoutAbort: true,
       persistence: "gateway",
       spectators: false,
     },
@@ -129,8 +130,43 @@ module.exports = [
         category: "cards",
         license: "MIT",
         renderer: "shedding",
+        duration: "10 min",
       },
     ],
     () => require("../eights"),
+  ),
+  adapt(
+    "builtin",
+    "1.0.0",
+    [
+      {
+        id: "tictactoe",
+        title: { de: "Tic-Tac-Toe", en: "Tic-Tac-Toe" },
+        category: "board",
+        license: "Apache-2.0",
+        renderer: "grid",
+        publicGrid: true,
+        columns: 3,
+        duration: "2 min",
+      },
+      {
+        id: "gomoku",
+        title: { de: "Fünf in einer Reihe", en: "Gomoku (Five in a Row)" },
+        category: "board",
+        license: "Apache-2.0",
+        renderer: "grid",
+        publicGrid: true,
+        duration: "10 min",
+      },
+      {
+        id: "checkers",
+        title: { de: "Dame", en: "Checkers" },
+        category: "board",
+        license: "Apache-2.0",
+        renderer: "draughts",
+        duration: "15 min",
+      },
+    ],
+    (id) => require("./builtin/" + id),
   ),
 ];

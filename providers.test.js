@@ -2,7 +2,9 @@ const test = require("node:test"),
   assert = require("node:assert/strict");
 const registry = require("./providers/registry");
 const local = require("./providers/local");
+const { loadProviders } = require("./providers/loader");
 const { runtime } = require("./games");
+
 test("registry rejects duplicate games, missing operations and unsafe renderer declarations", () => {
   const provider = local[0],
     entry = provider.listGames()[0];
@@ -21,6 +23,7 @@ test("registry rejects duplicate games, missing operations and unsafe renderer d
     /duplicate game/,
   );
 });
+
 test("another board provider works without game-specific gateway code", () => {
   const adapter = {
     ...local[0],
@@ -46,4 +49,161 @@ test("another board provider works without game-specific gateway code", () => {
   apply("move", "a");
   assert.deepEqual(view(t, "b").state, { winner: 0, seat: 1 });
   assert.equal(view(t, "other").state, undefined);
+});
+
+test("remote providers (GameNest, VTT, Scribble.rs, Generic HTTP) load, validate origins, and manage sessions", async () => {
+  const mockFetch = async (url, opts = {}) => {
+    if (url === "https://gamenest.example.org/api/games") {
+      return Response.json({
+        games: [
+          {
+            slug: "mahjong",
+            name: "Mahjong",
+            min: 2,
+            max: 4,
+            category: "tabletop",
+          },
+          {
+            slug: "uno-clone",
+            name: "Switch",
+            min: 2,
+            max: 8,
+            category: "cards",
+          },
+        ],
+      });
+    }
+    if (url === "https://gamenest.example.org/api/rooms") {
+      return Response.json({ roomId: "gn-room-42", password: "secret" });
+    }
+    if (url === "https://scribbl.example.org/v1/lobby") {
+      assert.equal(opts.method, "POST");
+      assert.ok(String(opts.body).includes("public=false"));
+      return new Response("", {
+        status: 302,
+        headers: { location: "/ssrEnterLobby/priv-lobby-99" },
+      });
+    }
+    if (url === "https://custom.example.org/v1/sessions") {
+      return Response.json({ externalId: "ext-1" });
+    }
+    if (url === "https://custom.example.org/v1/sessions/ext-1/launch") {
+      const body = JSON.parse(opts.body);
+      if (body.userId === "@evil:example.org")
+        return Response.json({ url: "https://attacker.example.org/steal" });
+      return Response.json({
+        url: "https://custom.example.org/play/ext-1?u=alice",
+      });
+    }
+    if (url.endsWith("/health") || url.endsWith("/v1/health")) {
+      return Response.json({ ready: true, version: "1.0" });
+    }
+    return Response.json({ ok: true });
+  };
+
+  const providers = loadProviders(
+    {
+      GAMENEST_URL: "https://gamenest.example.org",
+      VTT_URL: "https://vtt.example.org",
+      SCRIBBL_URL: "https://scribbl.example.org",
+      PROVIDERS: JSON.stringify([
+        {
+          type: "http",
+          id: "custom-party",
+          url: "https://custom.example.org",
+          token: "tok-123",
+        },
+      ]),
+    },
+    mockFetch,
+  );
+
+  const reg = registry(providers);
+  assert.deepEqual([...reg.frameOrigins].sort(), [
+    "https://custom.example.org",
+    "https://gamenest.example.org",
+    "https://scribbl.example.org",
+    "https://vtt.example.org",
+  ]);
+
+  // Dynamic catalog discovery on GameNest remote provider
+  await reg.refresh();
+  assert.ok(reg.get("gn-mahjong"));
+  assert.ok(reg.get("gn-uno-clone"));
+  assert.ok(reg.get("vtt-table"));
+  assert.ok(reg.get("scribbl-de"));
+  assert.ok(reg.get("custom-party-lobby"));
+
+  // GameNest remote session + launch
+  const gn = reg.get("gn-mahjong").provider;
+  const gnSess = await gn.createSession({
+    gameId: "gn-mahjong",
+    hostUser: "@alice:example.org",
+  });
+  assert.equal(gnSess.externalId, "gn-room-42");
+  const gnLaunch = await gn.issueLaunch({
+    externalId: gnSess.externalId,
+    gameId: "gn-mahjong",
+    userId: "@alice:example.org",
+    meta: gnSess.meta,
+  });
+  assert.ok(gnLaunch.url.startsWith("https://gamenest.example.org/"));
+  assert.ok(gnLaunch.url.includes("room=gn-room-42"));
+
+  // VTT private 128-bit slug + launch
+  const vtt = reg.get("vtt-table").provider;
+  const vttSess = await vtt.createSession({ gameId: "vtt-table" });
+  assert.match(vttSess.externalId, /^vtt-[A-Za-z0-9_-]{20,}$/);
+  const vttLaunch = await vtt.issueLaunch({
+    externalId: vttSess.externalId,
+    userId: "@alice:example.org",
+  });
+  assert.ok(vttLaunch.url.startsWith("https://vtt.example.org/vtt-"));
+
+  // Scribble.rs private lobby creation + launch
+  const scribbl = reg.get("scribbl-de").provider;
+  const scSess = await scribbl.createSession({ gameId: "scribbl-de" });
+  assert.equal(scSess.externalId, "priv-lobby-99");
+  const scLaunch = await scribbl.issueLaunch({ externalId: scSess.externalId });
+  assert.equal(
+    scLaunch.url,
+    "https://scribbl.example.org/ssrEnterLobby/priv-lobby-99",
+  );
+
+  // Generic HTTP provider rejects untrusted launch origins
+  const httpProv = reg.get("custom-party-lobby").provider;
+  const httpSess = await httpProv.createSession({
+    gameId: "custom-party-lobby",
+  });
+  const okLaunch = await httpProv.issueLaunch({
+    externalId: httpSess.externalId,
+    userId: "@alice:example.org",
+  });
+  assert.equal(okLaunch.url, "https://custom.example.org/play/ext-1?u=alice");
+  await assert.rejects(
+    () =>
+      httpProv.issueLaunch({
+        externalId: httpSess.externalId,
+        userId: "@evil:example.org",
+      }),
+    /Untrusted launch URL origin/,
+  );
+
+  // Health aggregation works across all local and remote providers
+  const health = await reg.health();
+  assert.ok(health.length >= 7);
+  assert.ok(health.every((h) => h.ready === true));
+});
+
+test("loader rejects non-HTTPS provider URLs and malformed PROVIDERS JSON", () => {
+  assert.throws(() => loadProviders({ VTT_URL: "http://vtt.local" }));
+  assert.throws(() =>
+    loadProviders({ GAMENEST_URL: "https://user:pass@gamenest.example.org" }),
+  );
+  assert.throws(() => loadProviders({ PROVIDERS: "not-json" }));
+  assert.throws(() =>
+    loadProviders({
+      PROVIDERS: JSON.stringify([{ type: "unknown", url: "https://x.org" }]),
+    }),
+  );
 });

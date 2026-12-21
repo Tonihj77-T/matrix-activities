@@ -1,6 +1,7 @@
 const test = require("node:test"),
   a = require("node:assert/strict"),
   { act, view, catalog } = require("./games");
+
 for (const { id: game } of catalog)
   test(game, () => {
     let t = act(null, "a", { action: "create", game });
@@ -34,6 +35,36 @@ for (const { id: game } of catalog)
     if (game === "connect4") {
       for (const col of [0, 1, 0, 1, 0, 1, 0]) play({ col });
       a.equal(t.state.winner, 0);
+    }
+    if (game === "tictactoe") {
+      for (const [row, col] of [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1],
+        [0, 2],
+      ])
+        play({ row, col });
+      a.equal(t.state.winner, 0);
+    }
+    if (game === "gomoku") {
+      for (let i = 0; i < 4; i++) {
+        play({ row: 5, col: 3 + i });
+        play({ row: 6, col: 3 + i });
+      }
+      play({ row: 5, col: 7 });
+      a.equal(t.state.winner, 0);
+    }
+    if (game === "checkers") {
+      const s0 = view(t, "a").state;
+      a.ok(s0.legalMoves.length > 0);
+      const first = s0.legalMoves[0];
+      play({ from: first.from, row: first.to.row, col: first.to.col });
+      a.equal(t.state.currentPlayer, 1);
+      const s1 = view(t, "b").state;
+      const reply = s1.legalMoves[0];
+      play({ from: reply.from, row: reply.to.row, col: reply.to.col });
+      a.equal(t.state.currentPlayer, 0);
     }
     if (game === "chess") {
       play({ from: { row: 6, col: 4 }, row: 4, col: 4 });
