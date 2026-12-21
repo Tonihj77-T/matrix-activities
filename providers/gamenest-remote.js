@@ -175,9 +175,8 @@ function createGameNestProvider(config, request = fetch) {
       if (!Array.isArray(list) || !list.length) return entries;
       const discovered = list.map(toEntry).filter(Boolean);
       if (discovered.length) {
-        entries = discovered;
-        remoteIdMap.clear();
-        for (const e of entries) remoteIdMap.set(e.id, e.remoteId);
+        for (const e of discovered) remoteIdMap.set(e.id, e.remoteId);
+        return discovered;
       }
       return entries;
     },

@@ -18,6 +18,7 @@ function createState() {
     currentPlayer: 0,
     winner: null,
     chainFrom: null,
+    noProgressMoves: 0,
   };
 }
 
@@ -120,6 +121,7 @@ function handleMove(move, state, player) {
   );
   if (!match) return "Illegal move";
   const piece = state.board[from.row][from.col];
+  const wasMan = piece.type === "P";
   state.board[from.row][from.col] = null;
   if (match.capture) {
     state.board[match.capture.row][match.capture.col] = null;
@@ -134,6 +136,8 @@ function handleMove(move, state, player) {
     promoted = true;
   }
   state.board[to.row][to.col] = piece;
+  state.noProgressMoves =
+    match.capture || wasMan ? 0 : (state.noProgressMoves || 0) + 1;
   if (match.capture && !promoted) {
     const more = capturesForPiece(state.board, to.row, to.col);
     if (more.length) {
@@ -145,6 +149,8 @@ function handleMove(move, state, player) {
   const next = 1 - player;
   if (legalMovesFor(state, next).length === 0) {
     state.winner = player;
+  } else if (state.noProgressMoves >= 80) {
+    state.winner = -1;
   } else {
     state.currentPlayer = next;
   }

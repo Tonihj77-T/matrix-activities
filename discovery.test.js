@@ -25,6 +25,11 @@ test("isPublicIp blocks loopback, RFC1918, CGNAT, link-local, metadata, and priv
     "::ffff:169.254.169.254",
     "::ffff:10.0.0.5",
     "2001:db8::1",
+    "2002:7f00:1::1",
+    "2001:0::1",
+    "2001:2::1",
+    "2001:10::1",
+    "2001:20::1",
   ]) {
     assert.equal(isPublicIp(blocked), false, "should block " + blocked);
   }

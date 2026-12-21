@@ -88,7 +88,7 @@ test("Matrix authentication, room access, handoff, forfeit on leave, and notices
 
   const auth = { user: alice, room, access_token: "alice" };
   await post("openid", auth, "", 403, "https://evil.local");
-  await post("openid", { ...auth, user: "@a:localhost" }, "", 401);
+  await post("openid", { ...auth, user: "@a:localhost" }, "", 403);
   await post("openid", { ...auth, user: bob }, "", 401);
   const A = (await post("openid", auth)).token;
   await post("openid", auth, "", 401);

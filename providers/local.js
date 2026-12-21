@@ -95,9 +95,6 @@ function adapt(id, version, manifest, load) {
             ) === null
           );
         }
-        if (view.legalActions?.canDraw) {
-          return engine.handleMove({ draw: true }, state, seat) === null;
-        }
         const opt = view.legalActions?.playOptions?.[0];
         if (opt) {
           return (
@@ -107,6 +104,9 @@ function adapt(id, version, manifest, load) {
               seat,
             ) === null
           );
+        }
+        if (view.legalActions?.canDraw) {
+          return engine.handleMove({ draw: true }, state, seat) === null;
         }
         return false;
       }

@@ -1,12 +1,15 @@
 // Secure Matrix homeserver OpenID endpoint discovery with SSRF protection.
 // Implements static ISSUERS overrides plus Matrix Federation discovery
-// (.well-known/matrix/server -> DNS SRV -> direct :8448) with strict public-IP checks.
+// (.well-known/matrix/server -> DNS SRV -> direct :8448) with connect-time
+// public-IP pinning to eliminate DNS rebinding (TOCTOU).
 const dns = require("node:dns").promises;
+const https = require("node:https");
 const net = require("node:net");
 
 const HOSTNAME_RE =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const MAX_WELL_KNOWN_BYTES = 16384;
+const MAX_RESPONSE_BYTES = 65536;
 const POSITIVE_TTL_MS = 30 * 60 * 1000;
 const NEGATIVE_TTL_MS = 2 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 512;
@@ -64,8 +67,7 @@ function expandIpv6(ip) {
 function isPublicIpv6(ip) {
   const groups = expandIpv6(ip);
   if (!groups) return false;
-  const allZero = groups.every((g) => g === 0);
-  if (allZero) return false; // ::
+  if (groups.every((g) => g === 0)) return false; // ::
   if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return false; // ::1
   // IPv4-mapped ::ffff:0:0/96
   if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
@@ -75,7 +77,7 @@ function isPublicIpv6(ip) {
     const d = groups[7] & 0xff;
     return isPublicIpv4(`${a}.${b}.${c}.${d}`);
   }
-  // NAT64 64:ff9b::/96
+  // NAT64 64:ff9b::/96 and local-use 64:ff9b:1::/48
   if (groups[0] === 0x0064 && groups[1] === 0xff9b) return false;
   // Discard 100::/64
   if (
@@ -85,6 +87,10 @@ function isPublicIpv6(ip) {
     groups[3] === 0
   )
     return false;
+  // 6to4 2002::/16 (embeds arbitrary IPv4)
+  if (groups[0] === 0x2002) return false;
+  // IETF Protocol Assignments 2001:0000::/23 (Teredo, Benchmarking, ORCHID/v2)
+  if (groups[0] === 0x2001 && (groups[1] & 0xfe00) === 0x0000) return false;
   // Documentation 2001:db8::/32
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return false;
   // ULA fc00::/7
@@ -128,7 +134,7 @@ function matchesPattern(serverName, patterns) {
   return patterns.some((pat) => {
     const p = pat.toLowerCase();
     if (p.startsWith("*.")) {
-      const suffix = p.slice(1); // ".example.org"
+      const suffix = p.slice(1);
       return host.endsWith(suffix) && host.length > suffix.length;
     }
     return host === p || serverName.toLowerCase() === p;
@@ -139,10 +145,108 @@ function formatOrigin(host, port) {
   return !port || port === 443 ? `https://${host}` : `https://${host}:${port}`;
 }
 
+async function readBoundedText(res, maxBytes) {
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => null);
+          return null;
+        }
+        chunks.push(value);
+      }
+    } catch {
+      return null;
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+  const text = await res.text();
+  return Buffer.byteLength(text, "utf8") <= maxBytes ? text : null;
+}
+
+// Perform an HTTPS GET pinned at socket-connect time to a verified public IP,
+// preventing DNS rebinding TOCTOU between validation and TCP connect.
+function pinnedHttpsGet(
+  urlStr,
+  lookup,
+  maxBytes = MAX_RESPONSE_BYTES,
+  timeoutMs = 5000,
+) {
+  const parsed = new URL(urlStr);
+  if (parsed.protocol !== "https:")
+    return Promise.reject(Error("HTTPS required"));
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port || 443,
+        path: parsed.pathname + parsed.search,
+        method: "GET",
+        servername: parsed.hostname,
+        headers: {
+          Host: parsed.host,
+          Accept: "application/json",
+        },
+        lookup(hostname, _opts, cb) {
+          lookup(hostname)
+            .then((records) => {
+              if (
+                !Array.isArray(records) ||
+                !records.length ||
+                !records.every((r) => isPublicIp(r.address))
+              ) {
+                return cb(Error("Blocked non-public IP for " + hostname));
+              }
+              const first = records[0];
+              const family = net.isIP(first.address);
+              cb(null, first.address, family);
+            })
+            .catch((err) => cb(err));
+        },
+      },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400) {
+          res.resume();
+          return reject(Error("Redirects disallowed"));
+        }
+        const chunks = [];
+        let total = 0;
+        res.on("data", (chunk) => {
+          total += chunk.length;
+          if (total > maxBytes) {
+            res.destroy(Error("Response too large"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            text: async () => text,
+            json: async () => JSON.parse(text),
+          });
+        });
+        res.on("error", reject);
+      },
+    );
+    req.setTimeout(timeoutMs, () => req.destroy(Error("Timeout")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 function createDiscovery(
   env = {},
   {
-    request = fetch,
+    request = null,
     lookup = (h) => dns.lookup(h, { all: true }),
     resolveSrv = (name) => dns.resolveSrv(name),
   } = {},
@@ -158,7 +262,6 @@ function createDiscovery(
       issuers.set(k.toLowerCase(), v);
     }
   }
-  // Default to "auto" unless explicitly set to "static".
   const mode = env.DISCOVERY === "static" ? "static" : "auto";
   const allowList = (env.ALLOWED_SERVERS || "").split(/\s+/).filter(Boolean);
   const denyList = (env.DENIED_SERVERS || "").split(/\s+/).filter(Boolean);
@@ -175,6 +278,7 @@ function createDiscovery(
 
   async function assertPublicHost(host) {
     if (net.isIP(host) || !HOSTNAME_RE.test(host)) return false;
+    if (denyList.length && matchesPattern(host, denyList)) return false;
     let records;
     try {
       records = await lookup(host);
@@ -185,16 +289,26 @@ function createDiscovery(
     return records.every((r) => isPublicIp(r.address));
   }
 
-  async function fetchWellKnown(host) {
-    try {
-      const res = await request(`https://${host}/.well-known/matrix/server`, {
+  async function safeFetch(urlStr, maxBytes = MAX_RESPONSE_BYTES) {
+    if (request) {
+      return request(urlStr, {
         redirect: "error",
         signal: AbortSignal.timeout(5000),
         headers: { Accept: "application/json" },
       });
+    }
+    return pinnedHttpsGet(urlStr, lookup, maxBytes, 5000);
+  }
+
+  async function fetchWellKnown(host) {
+    try {
+      const res = await safeFetch(
+        `https://${host}/.well-known/matrix/server`,
+        MAX_WELL_KNOWN_BYTES,
+      );
       if (!res.ok) return null;
-      const text = await res.text();
-      if (text.length > MAX_WELL_KNOWN_BYTES) return null;
+      const text = await readBoundedText(res, MAX_WELL_KNOWN_BYTES);
+      if (text === null) return null;
       const data = JSON.parse(text);
       if (typeof data?.["m.server"] !== "string") return null;
       return parseServerName(data["m.server"]);
@@ -298,8 +412,37 @@ function createDiscovery(
     return origin;
   }
 
+  async function fetchOpenIdUserInfo(serverName, accessToken) {
+    const key = String(serverName || "")
+      .trim()
+      .toLowerCase();
+    const isPinned = issuers.has(key);
+    const base = await resolve(key);
+    if (!base) return null;
+    const url =
+      base +
+      "/_matrix/federation/v1/openid/userinfo?access_token=" +
+      encodeURIComponent(accessToken);
+    // Static pinned issuers may be internal/local hosts; discovered hosts use connect-time IP pinning.
+    const res =
+      isPinned || request
+        ? await (request || fetch)(url, {
+            headers: {},
+            redirect: "error",
+            signal: AbortSignal.timeout(6000),
+          })
+        : await pinnedHttpsGet(url, lookup, MAX_RESPONSE_BYTES, 6000);
+    if (!res.ok) {
+      throw Object.assign(new Error("OpenID userinfo failed"), {
+        status: res.status === 403 ? 403 : 502,
+      });
+    }
+    return res.json();
+  }
+
   return {
     resolve,
+    fetchOpenIdUserInfo,
     issuers,
     mode,
     clearCache: () => cache.clear(),

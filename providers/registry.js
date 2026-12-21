@@ -142,11 +142,17 @@ function registry(providers) {
     byProvider.set(id, provider);
   }
 
+  const validatedGames = new Map();
+
   function rebuild(providerGames) {
     const nextByGame = new Map();
     const nextCatalog = [];
+    const nextValidated = new Map(validatedGames);
     for (const provider of byProvider.values()) {
-      const games = providerGames?.get(provider.id) ?? provider.listGames();
+      const games =
+        providerGames?.get(provider.id) ??
+        validatedGames.get(provider.id) ??
+        provider.listGames();
       valid(
         Array.isArray(games) && games.length > 0 && games.length <= 500,
         "invalid catalog for " + provider.id,
@@ -157,9 +163,12 @@ function registry(providers) {
         nextCatalog.push(entry);
         nextByGame.set(entry.id, { entry, provider });
       }
+      nextValidated.set(provider.id, games);
     }
     byGame = nextByGame;
     catalog = Object.freeze(nextCatalog);
+    validatedGames.clear();
+    for (const [k, v] of nextValidated) validatedGames.set(k, v);
   }
 
   rebuild();
@@ -173,25 +182,16 @@ function registry(providers) {
     providers: [...byProvider.values()],
     frameOrigins: Object.freeze([...origins]),
     async refresh() {
-      const updated = new Map();
-      let changed = false;
       for (const provider of byProvider.values()) {
         if (typeof provider.discoverGames !== "function") continue;
         try {
           const discovered = await provider.discoverGames();
           if (Array.isArray(discovered) && discovered.length > 0) {
-            updated.set(provider.id, discovered);
-            changed = true;
+            // Validate each provider update atomically so one bad provider cannot poison others.
+            rebuild(new Map([[provider.id, discovered]]));
           }
         } catch {
-          // Keep last known catalog if remote discovery temporarily fails.
-        }
-      }
-      if (changed) {
-        try {
-          rebuild(updated);
-        } catch {
-          // Reject malformed dynamic catalog without breaking existing registry.
+          // Keep last validated catalog if remote discovery fails or is malformed.
         }
       }
       return catalog;

@@ -43,8 +43,9 @@ function runtime(providers = local) {
 
   function applyLeave(t, u, adapter) {
     const i = t.players.indexOf(u);
-    check(i >= 0, 403);
     const left = leftList(t);
+    check(i >= 0, 403);
+    check(!left.includes(u), 409);
 
     // Lobby (not started yet): remove player cleanly and migrate host if needed.
     if (!isStarted(t)) {
@@ -150,13 +151,8 @@ function runtime(providers = local) {
       }
       case "move": {
         check(entry.kind === "local", 400);
-        check(
-          i >= 0 &&
-            !leftList(t).includes(u) &&
-            t.state?.currentPlayer === i &&
-            t.state.winner === null,
-          403,
-        );
+        check(i >= 0 && !leftList(t).includes(u), 403);
+        check(t.state?.currentPlayer === i && t.state.winner === null, 409);
         check(provider.move(t.game, t.state, i, b));
         advanceAbandoned(provider, t);
         break;
@@ -171,7 +167,7 @@ function runtime(providers = local) {
   function removeDepartedMembers(t, activeMemberSet) {
     if (!t) return null;
     const adapter = games.get(t.game);
-    if (!adapter) return null;
+    if (!adapter) return t;
     const left = new Set(leftList(t));
     const departed = t.players.filter(
       (u) => !activeMemberSet.has(u) && !left.has(u),

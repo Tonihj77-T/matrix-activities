@@ -34,14 +34,19 @@ test("online backup restores live tables without reviving sessions or pending lo
       .prepare("INSERT INTO keys VALUES(?,?,?,?)")
       .run(kind, kind, "{}", Date.now() + 60000);
   live
-    .prepare("INSERT INTO sessions VALUES(?,?,?,?)")
+    .prepare(
+      "INSERT INTO sessions(id, room, data, revision, expiry) VALUES(?,?,?,?,?)",
+    )
     .run(
       "table-1",
       "!room:local",
       '{"id":"table-1","revision":7}',
+      7,
       Date.now() + 60000,
     );
-  live.exec("INSERT INTO sessions VALUES('expired','!room:local','{}',0)");
+  live.exec(
+    "INSERT INTO sessions(id, room, data, revision, expiry) VALUES('expired','!room:local','{}',0,0)",
+  );
   await snapshot(DB, file);
   await assert.rejects(snapshot(DB, file), /new/);
   assert.equal(live.prepare("SELECT count(*) n FROM keys").get().n, 4);

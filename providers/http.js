@@ -28,7 +28,7 @@ function createHttpProvider(config, request = fetch) {
     }
   }
 
-  let entries = (
+  const entries = (
     Array.isArray(config.games) && config.games.length
       ? config.games
       : [
@@ -47,7 +47,8 @@ function createHttpProvider(config, request = fetch) {
   ).map((g) => ({
     ...g,
     renderer: "external",
-    embeddable: g.embeddable !== undefined ? Boolean(g.embeddable) : embeddable,
+    embeddable:
+      embeddable && (g.embeddable !== undefined ? Boolean(g.embeddable) : true),
     lateJoin: g.lateJoin !== undefined ? Boolean(g.lateJoin) : true,
   }));
 
@@ -68,14 +69,19 @@ function createHttpProvider(config, request = fetch) {
     });
     if (!res.ok) {
       throw Object.assign(new Error("Remote provider HTTP " + res.status), {
-        status: res.status === 403 ? 403 : 502,
+        status: 502,
       });
     }
     return res.json();
   }
 
   function verifyLaunchUrl(urlStr) {
-    const parsed = new URL(urlStr);
+    let parsed;
+    try {
+      parsed = new URL(urlStr);
+    } catch {
+      throw Object.assign(new Error("Invalid launch URL"), { status: 502 });
+    }
     if (parsed.protocol !== "https:" || !allowedOrigins.has(parsed.origin)) {
       throw Object.assign(new Error("Untrusted launch URL origin"), {
         status: 502,
@@ -103,11 +109,12 @@ function createHttpProvider(config, request = fetch) {
       const data = await call("/v1/games");
       const list = Array.isArray(data) ? data : data?.games;
       if (Array.isArray(list) && list.length) {
-        entries = list.map((g) => ({
+        return list.map((g) => ({
           ...g,
           renderer: "external",
           embeddable:
-            g.embeddable !== undefined ? Boolean(g.embeddable) : embeddable,
+            embeddable &&
+            (g.embeddable !== undefined ? Boolean(g.embeddable) : true),
           lateJoin: g.lateJoin !== undefined ? Boolean(g.lateJoin) : true,
         }));
       }
@@ -132,9 +139,10 @@ function createHttpProvider(config, request = fetch) {
         payload,
       );
       return {
-        url: verifyLaunchUrl(data.url),
+        url: verifyLaunchUrl(data?.url),
         embeddable:
-          data.embeddable !== undefined ? Boolean(data.embeddable) : embeddable,
+          embeddable &&
+          (data.embeddable !== undefined ? Boolean(data.embeddable) : true),
         expiresAt: data.expiresAt || null,
       };
     },

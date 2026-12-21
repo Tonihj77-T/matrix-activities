@@ -15,6 +15,8 @@ const params = new URLSearchParams(location.search),
   callModeParam =
     params.get("mode") === "call" || location.pathname === "/call";
 
+const VALID_LAYOUTS = new Set(["split", "activity", "call"]);
+
 function storage(key) {
   try {
     const value = window[key];
@@ -49,6 +51,7 @@ $("#lang").onclick = () => {
   } else location.reload();
 };
 
+const savedLayout = prefs.getItem("callLayout");
 const store = "session" + JSON.stringify([room, user]);
 let token = sessions.getItem(store),
   widget,
@@ -61,9 +64,11 @@ let token = sessions.getItem(store),
   inLobby = false,
   categoryFilter = "all",
   mountedExternal = { tableId: null, url: null, embeddable: false },
+  pendingExternalTableId = null,
+  externalReqId = 0,
   mountedCallUrl = null,
   callVisible = callModeParam || Boolean(requestedCallUrl),
-  callLayout = prefs.getItem("callLayout") || "split";
+  callLayout = VALID_LAYOUTS.has(savedLayout) ? savedLayout : "split";
 
 function el(tag, text, parent = root, cls = "") {
   const e = document.createElement(tag);
@@ -119,7 +124,7 @@ async function run(fn) {
         "Verbindung fehlgeschlagen. Matrix und Netzwerk prüfen.",
         "Connection failed. Check Matrix and network.",
       );
-    if (token && [401, 403].includes(e.status)) reset();
+    if (token && (e.status === 401 || (e.status === 403 && e.auth))) reset();
   } finally {
     busy = false;
   }
@@ -135,11 +140,16 @@ async function api(action, data = {}) {
     body: JSON.stringify(data),
     signal: AbortSignal.timeout(12000),
   });
-  if (!r.ok) throw { status: r.status };
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}));
+    throw { status: r.status, auth: body?.error === "auth" };
+  }
   return r.json();
 }
 
 function clearExternalStage() {
+  externalReqId++;
+  pendingExternalTableId = null;
   mountedExternal = { tableId: null, url: null, embeddable: false };
   externalStage.replaceChildren();
   externalStage.hidden = true;
@@ -169,6 +179,8 @@ function updateCallPane() {
   if (!trustedUrl) {
     layoutControls.hidden = true;
     callPane.hidden = true;
+    mountedCallUrl = null;
+    callPane.replaceChildren();
     workspace.className = "workspace";
     document.body.classList.remove("has-call");
     return;
@@ -203,6 +215,7 @@ function updateCallPane() {
       );
       b.type = "button";
       b.onclick = () => {
+        if (!VALID_LAYOUTS.has(mode)) return;
         callLayout = mode;
         prefs.setItem("callLayout", mode);
         updateCallPane();
@@ -247,13 +260,21 @@ async function ensureExternalStage(t) {
     externalStage.hidden = false;
     return;
   }
+  if (pendingExternalTableId === t.id) return;
+  const reqId = ++externalReqId;
+  pendingExternalTableId = t.id;
   try {
     const launch = await api("launch", { id: t.id });
+    if (reqId !== externalReqId || inLobby || activeTableId !== t.id) return;
+    const parsedUrl = new URL(launch.url);
+    if (parsedUrl.protocol !== "https:") throw Error("Invalid launch URL");
+
     mountedExternal = {
       tableId: t.id,
-      url: launch.url,
+      url: parsedUrl.href,
       embeddable: Boolean(launch.embeddable),
     };
+    pendingExternalTableId = null;
     externalStage.replaceChildren();
     externalStage.hidden = false;
     const bar = el("div", "", externalStage, "external-stage-bar");
@@ -265,13 +286,13 @@ async function ensureExternalStage(t) {
       actions,
       "compact primary",
     );
-    openLink.href = launch.url;
+    openLink.href = parsedUrl.href;
     openLink.target = "_blank";
     openLink.rel = "noopener";
     if (launch.embeddable) {
       const iframe = document.createElement("iframe");
       iframe.className = "activity-frame";
-      iframe.src = launch.url;
+      iframe.src = parsedUrl.href;
       iframe.sandbox =
         "allow-scripts allow-same-origin allow-forms allow-popups";
       iframe.referrerPolicy = "no-referrer";
@@ -295,7 +316,8 @@ async function ensureExternalStage(t) {
         externalStage,
       );
     }
-  } catch (e) {
+  } catch {
+    if (reqId !== externalReqId) return;
     clearExternalStage();
     notice.textContent = T(
       "Start-Link konnte nicht abgerufen werden.",
@@ -312,6 +334,7 @@ function reset() {
   inLobby = false;
   last = "";
   clearExternalStage();
+  updateCallPane();
   login();
 }
 
@@ -403,9 +426,15 @@ async function sync(action = "status", extra = {}) {
     inLobby = false;
     activeTableId = result.table?.id || null;
   } else if (action === "close" || action === "leave") {
-    if (!result.table || (result.table.left || []).includes(result.user)) {
+    inLobby = true;
+    activeTableId = null;
+    clearExternalStage();
+  } else if (action === "status") {
+    if (!result.table) {
       inLobby = true;
       activeTableId = null;
+    } else if (!inLobby) {
+      activeTableId = result.table.id;
     }
   } else if (result.table && !inLobby) {
     activeTableId = result.table.id;
@@ -440,7 +469,9 @@ function draw() {
   const { user, room, catalog, tables = [], table: t } = current;
   el("small", user + " · " + room);
 
-  if (!t || inLobby) {
+  const meta = t ? catalog.find((g) => g.id === t.game) : null;
+
+  if (!t || inLobby || !meta) {
     clearExternalStage();
     el("h1", T("Spiel auswählen", "Pick a game"));
 
@@ -454,7 +485,7 @@ function draw() {
       );
       const list = el("div", "", root, "tables-list");
       for (const item of tables) {
-        const meta = catalog.find((g) => g.id === item.game);
+        const itemMeta = catalog.find((g) => g.id === item.game);
         const card = el(
           "div",
           "",
@@ -464,7 +495,7 @@ function draw() {
         const info = el("div", "", card);
         const titleEl = el(
           "strong",
-          meta ? T(meta.title.de, meta.title.en) : item.game,
+          itemMeta ? T(itemMeta.title.de, itemMeta.title.en) : item.game,
           info,
         );
         el(
@@ -480,7 +511,7 @@ function draw() {
         el(
           "small",
           item.activePlayers.length +
-            (meta ? " / " + meta.max : "") +
+            (itemMeta ? " / " + itemMeta.max : "") +
             T(" aktiv", " active") +
             " · Host: " +
             item.host,
@@ -499,8 +530,9 @@ function draw() {
         );
         if (
           !item.joined &&
-          (!item.started || (meta?.kind === "remote" && meta?.lateJoin)) &&
-          (!meta || item.players.length < meta.max)
+          (!item.started ||
+            (itemMeta?.kind === "remote" && itemMeta?.lateJoin)) &&
+          (!itemMeta || item.players.length < itemMeta.max)
         ) {
           btn(
             T("Beitreten", "Join"),
@@ -561,7 +593,6 @@ function draw() {
     const i = t.players.indexOf(user),
       activeSeat = i >= 0 && !leftSet.has(user),
       s = t.state,
-      meta = catalog.find((g) => g.id === t.game),
       { max, min, title, renderer, kind, lateJoin } = meta,
       isHost = (t.host || t.players[0]) === user;
 
@@ -614,7 +645,7 @@ function draw() {
       );
       if (i < 0 && !t.started && t.players.length < max)
         btn(T("Beitreten", "Join"), () => sync("join"), root, "primary");
-      if (isHost && t.players.length >= min)
+      if (isHost && !t.started && t.players.length >= min)
         btn(T("Starten", "Start"), () => sync("start"), root, "primary");
       if (current.canAnnounce)
         btn(T("Im Raum ankündigen", "Announce in room"), async () => {
@@ -784,7 +815,15 @@ function draw() {
                   return;
                 }
                 if (choices.length > 1) {
-                  const menu = el("div", T("Umwandlung ", "Promote "));
+                  root
+                    .querySelectorAll(".promote-menu")
+                    .forEach((n) => n.remove());
+                  const menu = el(
+                    "div",
+                    T("Umwandlung ", "Promote "),
+                    root,
+                    "promote-menu",
+                  );
                   for (const m of choices)
                     btn(
                       m.promotion,
@@ -820,6 +859,7 @@ function draw() {
     }
 
     const ctrlRow = el("p", "", root, "row");
+    const isLive = Boolean((s && s.winner === null) || t.remote?.started);
     if (activeSeat) {
       btn(
         T("Verlassen", "Leave"),
@@ -836,7 +876,7 @@ function draw() {
                 "Tisch verlassen? Andere Teilnehmer können weiterspielen.",
                 "Leave this table? Other participants can continue playing.",
               );
-          if (!s || s.winner !== null || confirm(msg)) return sync("leave");
+          if (!isLive || confirm(msg)) return sync("leave");
         },
         ctrlRow,
       );
@@ -846,8 +886,7 @@ function draw() {
         T("Tisch schließen", "Close table"),
         () => {
           if (
-            (!s && !t.remote?.started) ||
-            s?.winner !== null ||
+            !isLive ||
             confirm(
               T(
                 "Tisch für alle schließen? Laufende Partie wird beendet.",
@@ -903,7 +942,7 @@ if (window.parent !== window && params.get("widgetId")) {
 
 if (location.hash) {
   const code = location.hash.slice(1);
-  history.replaceState(null, "", "/");
+  history.replaceState(null, "", location.pathname + location.search);
   login();
   run(async () => enter(await api("redeem", { code })));
 } else if (token) run(() => sync());

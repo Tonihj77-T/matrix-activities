@@ -108,7 +108,13 @@ function createScribblProvider(config, request = fetch) {
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get("location") || "";
         const match = loc.match(/\/ssrEnterLobby\/([^/?#]+)/);
-        if (match) externalId = decodeURIComponent(match[1]);
+        if (match) {
+          try {
+            externalId = decodeURIComponent(match[1]);
+          } catch {
+            externalId = "";
+          }
+        }
       } else if (res.ok) {
         const ct = res.headers.get("content-type") || "";
         if (ct.includes("application/json")) {
