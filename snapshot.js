@@ -1,6 +1,7 @@
 const { DatabaseSync, backup } = require("node:sqlite");
 const { mkdtempSync, rmSync, linkSync, existsSync } = require("node:fs");
 const { dirname, join } = require("node:path");
+
 async function snapshot(source, target) {
   if (!source || !target) throw Error("Usage: node snapshot.js SOURCE TARGET");
   if (["", "-wal", "-shm", "-journal"].some((ext) => existsSync(target + ext)))
@@ -19,8 +20,16 @@ async function snapshot(source, target) {
       db.exec(
         "PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON; DELETE FROM keys WHERE kind <> 'used';",
       );
-      for (const table of ["keys", "rooms"])
-        db.prepare("DELETE FROM " + table + " WHERE expiry<=?").run(Date.now());
+      for (const table of ["keys", "sessions", "rooms"]) {
+        const exists = db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
+          .get(table);
+        if (exists) {
+          db.prepare("DELETE FROM " + table + " WHERE expiry<=?").run(
+            Date.now(),
+          );
+        }
+      }
       db.exec("VACUUM");
       if (db.prepare("PRAGMA integrity_check").get().integrity_check !== "ok")
         throw Error("SQLite integrity check failed");
@@ -32,6 +41,7 @@ async function snapshot(source, target) {
     rmSync(temp, { recursive: true, force: true });
   }
 }
+
 module.exports = snapshot;
 if (require.main === module) {
   process.umask(0o077);

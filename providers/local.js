@@ -80,6 +80,45 @@ function adapt(id, version, manifest, load) {
       if (state.messages) state.messages = [];
       return true;
     },
+    skipTurn(game, state, seat) {
+      const engine = modules.get(game);
+      const { renderer } = metadata.get(game);
+      if (state.winner !== null || state.currentPlayer !== seat) return false;
+      if (renderer === "shedding") {
+        const view = engine.playerView(state, seat);
+        if (view.legalActions?.initialSuitChoices?.length) {
+          return (
+            engine.handleMove(
+              { suit: view.legalActions.initialSuitChoices[0] },
+              state,
+              seat,
+            ) === null
+          );
+        }
+        if (view.legalActions?.canDraw) {
+          return engine.handleMove({ draw: true }, state, seat) === null;
+        }
+        const opt = view.legalActions?.playOptions?.[0];
+        if (opt) {
+          return (
+            engine.handleMove(
+              { cardId: opt.cardId, suit: opt.calledSuits?.[0] },
+              state,
+              seat,
+            ) === null
+          );
+        }
+        return false;
+      }
+      if (renderer === "pairs") {
+        const target = engine.drawTarget(state, seat);
+        if (target < 0 || !state.hands[target]?.length) return false;
+        const ok = engine.handleMove({ cardIndex: 0 }, state, seat) === null;
+        if (state.messages) state.messages = [];
+        return ok;
+      }
+      return false;
+    },
     playerView(game, state, seat) {
       const engine = modules.get(game),
         { renderer, publicGrid, columns } = metadata.get(game);
@@ -88,6 +127,7 @@ function adapt(id, version, manifest, load) {
         return {
           currentPlayer,
           winner,
+          forfeit: Boolean(state.forfeit),
           handSizes: state.handSizes,
           loser: state.loser,
           hand: state.hands[seat],
@@ -106,9 +146,16 @@ function adapt(id, version, manifest, load) {
               if (v === null) legalMoves.push({ row, col });
             }),
           );
-        return { currentPlayer, winner, board, legalMoves };
+        return {
+          currentPlayer,
+          winner,
+          forfeit: Boolean(state.forfeit),
+          board,
+          legalMoves,
+        };
       }
       const { moveHistory, ...safe } = engine.playerView(state, seat);
+      if (state.forfeit) safe.forfeit = true;
       return safe;
     },
   };

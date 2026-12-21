@@ -34,13 +34,18 @@ test("online backup restores live tables without reviving sessions or pending lo
       .prepare("INSERT INTO keys VALUES(?,?,?,?)")
       .run(kind, kind, "{}", Date.now() + 60000);
   live
-    .prepare("INSERT INTO rooms VALUES(?,?,?)")
-    .run("!room:local", '{"revision":7}', Date.now() + 60000);
-  live.exec("INSERT INTO rooms VALUES('expired','{}',0)");
+    .prepare("INSERT INTO sessions VALUES(?,?,?,?)")
+    .run(
+      "table-1",
+      "!room:local",
+      '{"id":"table-1","revision":7}',
+      Date.now() + 60000,
+    );
+  live.exec("INSERT INTO sessions VALUES('expired','!room:local','{}',0)");
   await snapshot(DB, file);
   await assert.rejects(snapshot(DB, file), /new/);
   assert.equal(live.prepare("SELECT count(*) n FROM keys").get().n, 4);
-  live.exec("DELETE FROM rooms");
+  live.exec("DELETE FROM sessions");
   await snapshot(file, target);
   const restored = new DatabaseSync(target);
   try {
@@ -53,10 +58,10 @@ test("online backup restores live tables without reviving sessions or pending lo
     );
     assert.deepEqual(
       restored
-        .prepare("SELECT data FROM rooms")
+        .prepare("SELECT data FROM sessions")
         .all()
         .map((row) => JSON.parse(row.data)),
-      [{ revision: 7 }],
+      [{ id: "table-1", revision: 7 }],
     );
   } finally {
     restored.close();

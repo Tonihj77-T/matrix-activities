@@ -2,31 +2,122 @@ const { createServer } = require("node:http"),
   { readFileSync } = require("node:fs"),
   { DatabaseSync } = require("node:sqlite"),
   { createHash, randomBytes } = require("node:crypto");
-const { act, view, check, catalog } = require("./games");
+const { runtime } = require("./games");
+const { loadProviders } = require("./providers/loader");
+const { createDiscovery } = require("./discovery");
+
 const hash = (x) => createHash("sha256").update(x).digest("hex"),
   secret = () => randomBytes(32).toString("base64url");
-function gateway(env, request = fetch) {
-  const { ORIGIN, BOT_TOKEN, BOT_ID, HOMESERVER, FRAMES, ROOMS } = env,
-    issuers = new Map(Object.entries(JSON.parse(env.ISSUERS)));
-  const origins = FRAMES.split(" "),
-    allowed = ROOMS.split(" ");
+
+function parseHttpsOrigins(raw) {
+  return (raw || "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((o) => {
+      const u = new URL(o);
+      if (u.origin !== o || u.protocol !== "https:")
+        throw Object.assign(new Error("Invalid HTTPS origin: " + o), {
+          status: 400,
+        });
+      return o;
+    });
+}
+
+function gateway(env, request = fetch, options = {}) {
+  const { ORIGIN, BOT_TOKEN, BOT_ID, HOMESERVER, FRAMES, ROOMS } = env;
+  const providers = options.providers || loadProviders(env, request);
+  const games = runtime(providers);
+  const { act, view, summary, removeDepartedMembers, check, registry } = games;
+  const discovery = createDiscovery(env, {
+    request,
+    ...(options.discovery || {}),
+  });
+
+  const origins = FRAMES.split(" ").filter(Boolean),
+    allowed = ROOMS.split(" ").filter(Boolean);
   for (const o of [
     ORIGIN,
     ...origins.filter((o) => o !== "vector://vector"),
     HOMESERVER,
-    ...issuers.values(),
   ])
     check(new URL(o).origin === o && o.startsWith("https://"));
-  check(BOT_TOKEN && BOT_ID && allowed.every((r) => r.startsWith("!")));
+  check(
+    BOT_TOKEN &&
+      BOT_ID &&
+      allowed.length > 0 &&
+      allowed.every((r) => r.startsWith("!")),
+  );
+
+  const callOrigins = parseHttpsOrigins(env.CALL_ORIGINS);
+  let callUrl = null;
+  if (env.CALL_URL) {
+    const parsedCall = new URL(env.CALL_URL);
+    check(parsedCall.protocol === "https:");
+    if (!callOrigins.includes(parsedCall.origin))
+      callOrigins.push(parsedCall.origin);
+    callUrl = parsedCall.href;
+  }
+
+  const maxTables = Math.min(
+    32,
+    Math.max(1, Number(env.MAX_TABLES_PER_ROOM) || 8),
+  );
+
+  const frameSrcList = [
+    "'self'",
+    ...new Set([...registry.frameOrigins, ...callOrigins]),
+  ];
+  const permissionsPolicy = callOrigins.length
+    ? ["camera", "microphone", "display-capture"]
+        .map(
+          (feat) =>
+            `${feat}=(self ${callOrigins.map((o) => `"${o}"`).join(" ")})`,
+        )
+        .join(", ")
+    : "camera=(), microphone=(), display-capture=()";
+
   const db = new DatabaseSync(env.DB || "activities.db");
   db.exec(
-    "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS keys(k TEXT PRIMARY KEY,kind TEXT,data TEXT,expiry INTEGER); CREATE TABLE IF NOT EXISTS rooms(room TEXT PRIMARY KEY,data TEXT,expiry INTEGER)",
+    `PRAGMA journal_mode=WAL;
+     CREATE TABLE IF NOT EXISTS keys(k TEXT PRIMARY KEY, kind TEXT, data TEXT, expiry INTEGER);
+     CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, room TEXT NOT NULL, data TEXT NOT NULL, expiry INTEGER NOT NULL);
+     CREATE INDEX IF NOT EXISTS idx_sessions_room ON sessions(room, expiry);`,
   );
+
+  // Migrate any legacy single-table rows from old `rooms` table cleanly.
+  const hasLegacy = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rooms'")
+    .get();
+  if (hasLegacy) {
+    const legacyRows = db
+      .prepare("SELECT room, data, expiry FROM rooms WHERE expiry>?")
+      .all(Date.now());
+    for (const r of legacyRows) {
+      try {
+        const parsed = JSON.parse(r.data);
+        if (parsed?.id) {
+          db.prepare(
+            "INSERT OR IGNORE INTO sessions(id, room, data, expiry) VALUES(?,?,?,?)",
+          ).run(parsed.id, r.room, r.data, r.expiry);
+        }
+      } catch {
+        // Ignore corrupt legacy rows.
+      }
+    }
+    db.exec("DROP TABLE rooms");
+  }
+
   function sweep() {
-    for (const table of ["keys", "rooms"])
+    for (const table of ["keys", "sessions"])
       db.prepare("DELETE FROM " + table + " WHERE expiry<=?").run(Date.now());
   }
   sweep();
+
+  // Trigger non-blocking initial remote catalog discovery when remote providers exist.
+  if (registry.providers.some((p) => typeof p.discoverGames === "function")) {
+    registry.refresh().catch(() => null);
+  }
+
   function issue(kind, data, seconds, key = secret()) {
     check(
       db
@@ -37,6 +128,7 @@ function gateway(env, request = fetch) {
     );
     return key;
   }
+
   function lookup(kind, key, consume = false) {
     check(typeof key === "string", 401);
     const row = db
@@ -46,6 +138,7 @@ function gateway(env, request = fetch) {
     if (consume) db.prepare("DELETE FROM keys WHERE k=?").run(hash(key));
     return JSON.parse(row.data);
   }
+
   async function get(url, bot = true) {
     const res = await request(url, {
       headers: bot ? { Authorization: "Bearer " + BOT_TOKEN } : {},
@@ -55,9 +148,11 @@ function gateway(env, request = fetch) {
     check(res.ok, res.status === 403 ? 403 : 502);
     return res.json();
   }
+
   const roomUrl = (r) =>
     HOMESERVER + "/_matrix/client/v3/rooms/" + encodeURIComponent(r);
   const roomCache = new Map();
+
   async function members(room, fresh = false) {
     let c = roomCache.get(room);
     if (fresh || !c || Date.now() - c.time > 4000) {
@@ -83,7 +178,9 @@ function gateway(env, request = fetch) {
     check(m.has(BOT_ID), 403);
     return m;
   }
+
   const login = (data) => ({ token: issue("session", data, 3600), ...data });
+
   async function requirePlainRoom(room) {
     const encryption = await request(
       roomUrl(room) + "/state/m.room.encryption",
@@ -99,16 +196,87 @@ function gateway(env, request = fetch) {
       412,
     );
   }
+
   const notices = env.ROOM_NOTICES === "true";
   const pending = new Set();
+
   function announced(room, id) {
     return !!db
       .prepare("SELECT 1 FROM keys WHERE k=? AND kind='notice' AND expiry>?")
       .get(hash("notice:" + room + ":" + id), Date.now());
   }
+
+  function loadRoomSessions(room) {
+    return db
+      .prepare(
+        "SELECT id, data FROM sessions WHERE room=? AND expiry>? ORDER BY rowid ASC",
+      )
+      .all(room, Date.now())
+      .map((row) => JSON.parse(row.data));
+  }
+
+  function saveSession(room, t) {
+    db.prepare(
+      "INSERT OR REPLACE INTO sessions(id, room, data, expiry) VALUES(?,?,?,?)",
+    ).run(t.id, room, JSON.stringify(t), Date.now() + 7200000);
+  }
+
+  function deleteSession(room, id) {
+    db.prepare("DELETE FROM sessions WHERE id=? AND room=?").run(id, room);
+  }
+
+  async function reconcileRoom(room, memberMap) {
+    const activeSet = new Set(memberMap.keys());
+    const list = loadRoomSessions(room);
+    const alive = [];
+    for (const t of list) {
+      const beforePlayers = [...t.players];
+      const updated = removeDepartedMembers(t, activeSet);
+      if (!updated) {
+        deleteSession(room, t.id);
+        if (t.remote?.started) {
+          const adapter = registry.get(t.game);
+          adapter?.provider
+            .closeSession({
+              sessionId: t.id,
+              externalId: t.remote.externalId,
+            })
+            .catch(() => null);
+        }
+        continue;
+      }
+      if (updated.revision !== t.revision) {
+        saveSession(room, updated);
+        if (t.remote?.started) {
+          const adapter = registry.get(t.game);
+          for (const u of beforePlayers) {
+            if (!activeSet.has(u)) {
+              adapter?.provider
+                .revokeParticipant({
+                  sessionId: t.id,
+                  externalId: t.remote.externalId,
+                  userId: u,
+                })
+                .catch(() => null);
+            }
+          }
+        }
+      }
+      alive.push(updated);
+    }
+    return alive;
+  }
+
   async function announce(room, user, t, b, key) {
-    check(notices && t?.players[0] === user, 403);
-    check(t.id === b.id && !t.state && t.revision === b.revision, 409);
+    const host = t?.host || t?.players?.[0];
+    check(notices && host === user, 403);
+    check(
+      t.id === b.id &&
+        !t.state &&
+        !t.remote?.started &&
+        t.revision === b.revision,
+      409,
+    );
     if (announced(room, t.id)) return {};
     check(!pending.has(room), 429);
     pending.add(room);
@@ -133,11 +301,13 @@ function gateway(env, request = fetch) {
       );
       lookup("session", key);
       const active = db
-        .prepare("SELECT data FROM rooms WHERE room=? AND expiry>?")
-        .get(room, Date.now());
+        .prepare("SELECT data FROM sessions WHERE id=? AND room=? AND expiry>?")
+        .get(t.id, room, Date.now());
       check(active && active.data === JSON.stringify(t), 409);
       const link = new URL("/", ORIGIN);
       link.searchParams.set("roomId", room);
+      const gameEntry = games.catalog.find((g) => g.id === t.game);
+      check(gameEntry, 409);
       const sent = await request(
         roomUrl(room) + "/send/m.room.message/activities-" + t.id,
         {
@@ -151,10 +321,7 @@ function gateway(env, request = fetch) {
           body: JSON.stringify({
             msgtype: "m.notice",
             body:
-              "Matrix Activities · " +
-              catalog.find((g) => g.id === t.game).title.de +
-              " · " +
-              link.href,
+              "Matrix Activities · " + gameEntry.title.de + " · " + link.href,
             "m.mentions": {},
           }),
         },
@@ -172,6 +339,7 @@ function gateway(env, request = fetch) {
       pending.delete(room);
     }
   }
+
   async function api(action, b, key) {
     if (action === "openid" || action === "challenge") {
       const { room, user } = b;
@@ -182,7 +350,8 @@ function gateway(env, request = fetch) {
         403,
       );
       if (action === "openid") {
-        const base = issuers.get(user.slice(user.indexOf(":") + 1));
+        const serverName = user.slice(user.indexOf(":") + 1);
+        const base = await discovery.resolve(serverName);
         check(
           base &&
             typeof b.access_token === "string" &&
@@ -242,12 +411,14 @@ function gateway(env, request = fetch) {
       );
       return login(data);
     }
+
     const data = lookup("session", key),
       { user, room, join } = data;
     if (action === "logout") {
       lookup("session", key, true);
       return {};
     }
+
     let moderator = false;
     if (action === "close") {
       const p = await get(roomUrl(room) + "/state/m.room.power_levels");
@@ -256,65 +427,155 @@ function gateway(env, request = fetch) {
     const m = await members(room, action !== "status");
     lookup("session", key);
     check(m.get(user) === join, 403);
+
     if (action === "handoff")
       return { code: issue("handoff", { ...data, source: hash(key) }, 60) };
-    const row = db
-      .prepare("SELECT data FROM rooms WHERE room=? AND expiry>?")
-      .get(room, Date.now());
-    let t = row ? JSON.parse(row.data) : null;
-    if (t && t.players.some((u, i) => m.get(u) !== t.joins[i])) {
-      db.prepare("DELETE FROM rooms WHERE room=?").run(room);
-      t = null;
+
+    if (action === "providers") {
+      if (b.refresh) await registry.refresh();
+      return {
+        providers: await registry.health(),
+        catalog: games.catalog,
+      };
     }
-    if (action === "announce") return announce(room, user, t, b, key);
-    if (action !== "status") {
-      t = act(t, user, { ...b, action }, moderator);
-      if (t) {
-        t.joins = t.players.map((u) => m.get(u));
-        db.prepare("INSERT OR REPLACE INTO rooms VALUES(?,?,?)").run(
-          room,
-          JSON.stringify(t),
-          Date.now() + 7200000,
+
+    let roomSessions = await reconcileRoom(room, m);
+    let selected =
+      (b.id ? roomSessions.find((s) => s.id === b.id) : null) || null;
+
+    if (action === "announce") return announce(room, user, selected, b, key);
+
+    if (action === "launch") {
+      check(selected && selected.remote?.started, 409);
+      const adapter = registry.get(selected.game);
+      check(adapter && adapter.entry.kind === "remote", 400);
+      const seat = selected.players.indexOf(user);
+      check(seat >= 0, 403);
+      return adapter.provider.issueLaunch({
+        sessionId: selected.id,
+        externalId: selected.remote.externalId,
+        gameId: selected.game,
+        userId: user,
+        seat,
+        role:
+          (selected.host || selected.players[0]) === user ? "host" : "player",
+        meta: selected.remote.meta,
+      });
+    }
+
+    if (action === "create") {
+      check(roomSessions.length < maxTables, 409);
+      const created = act(null, user, { ...b, action: "create" }, moderator);
+      saveSession(room, created);
+      roomSessions = [...roomSessions, created];
+      selected = created;
+    } else if (action !== "status") {
+      check(selected, 409);
+      let extra = {};
+      const adapter = registry.get(selected.game);
+      check(adapter, 503);
+
+      if (action === "start" && adapter.entry.kind === "remote") {
+        check(
+          (selected.host || selected.players[0]) === user &&
+            !selected.remote?.started &&
+            selected.players.length >= adapter.entry.min &&
+            selected.revision === b.revision,
+          403,
         );
-      } else db.prepare("DELETE FROM rooms WHERE room=?").run(room);
+        extra.remote = await adapter.provider.createSession({
+          sessionId: selected.id,
+          roomId: room,
+          gameId: selected.game,
+          hostUser: user,
+          players: selected.players,
+          options: b.options || {},
+        });
+      }
+
+      const prevRemote = selected.remote;
+      const next = act(selected, user, { ...b, ...extra, action }, moderator);
+      if (next) {
+        saveSession(room, next);
+        roomSessions = roomSessions.map((s) => (s.id === next.id ? next : s));
+        selected = next;
+        if (action === "leave" && prevRemote?.started) {
+          adapter.provider
+            .revokeParticipant({
+              sessionId: selected.id,
+              externalId: prevRemote.externalId,
+              userId: user,
+            })
+            .catch(() => null);
+        }
+      } else {
+        deleteSession(room, selected.id);
+        roomSessions = roomSessions.filter((s) => s.id !== selected.id);
+        if (prevRemote?.started) {
+          adapter.provider
+            .closeSession({
+              sessionId: selected.id,
+              externalId: prevRemote.externalId,
+            })
+            .catch(() => null);
+        }
+        selected = null;
+      }
+    } else if (!selected && !b.lobby) {
+      // Backwards-compatible default selection when caller did not specify a table id:
+      // pick the user's active table, or the sole open table in the room.
+      selected =
+        roomSessions.find(
+          (s) => s.players.includes(user) && !(s.left || []).includes(user),
+        ) || (roomSessions.length === 1 ? roomSessions[0] : null);
     }
-    if (t) delete t.joins;
+
+    const host = selected ? selected.host || selected.players[0] : null;
     return {
       user,
       room,
-      catalog,
-      table: view(t, user),
+      catalog: games.catalog,
+      tables: roomSessions.map((s) => summary(s, user)),
+      table: view(selected, user),
       canAnnounce: !!(
         notices &&
-        t &&
-        !t.state &&
-        t.players[0] === user &&
-        !announced(room, t.id)
+        selected &&
+        !selected.state &&
+        !selected.remote?.started &&
+        host === user &&
+        !announced(room, selected.id)
       ),
+      config: {
+        maxTables,
+        callUrl,
+        callOrigins,
+        discoveryMode: discovery.mode,
+      },
     };
   }
+
   const limits = new Map();
   const timer = setInterval(() => {
     limits.clear();
     sweep();
   }, 60000);
   timer.unref();
+
   const server = createServer({ requestTimeout: 10000 }, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader(
-      "Permissions-Policy",
-      "camera=(), microphone=(), display-capture=()",
-    );
+    res.setHeader("Permissions-Policy", permissionsPolicy);
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors " +
+      "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src " +
+        frameSrcList.join(" ") +
+        "; frame-ancestors " +
         FRAMES,
     );
     try {
       const route = req.url.split("?")[0];
-      const path = route === "/widget" ? "/" : route;
+      const path = route === "/widget" || route === "/call" ? "/" : route;
       if (req.method === "GET") {
         if (path === "/health") return res.end("ok");
         const mime = new Map([

@@ -4,6 +4,7 @@ const test = require("node:test"),
 const room = "!test:local",
   alice = "@alice:local",
   bob = "@bob:remote",
+  carol = "@carol:discovered.example.org",
   bot = "@bot:local",
   origin = "https://activities.local";
 const env = {
@@ -16,7 +17,33 @@ const env = {
   ROOMS: room,
   DB: ":memory:",
 };
-test("Matrix authentication, room access, handoff and concurrent seats", async (t) => {
+
+function makePoster(server) {
+  return async function post(
+    action,
+    body = {},
+    token = "",
+    status = 200,
+    site = origin,
+  ) {
+    const res = await fetch(
+      "http://127.0.0.1:" + server.address().port + "/api/v1/" + action,
+      {
+        method: "POST",
+        headers: {
+          origin: site,
+          "content-type": "application/json",
+          authorization: "Bearer " + token,
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    a.equal(res.status, status, action);
+    return res.json();
+  };
+}
+
+test("Matrix authentication, room access, handoff, forfeit on leave, and notices", async (t) => {
   let users = [alice, bob, bot],
     command = "";
   const notices = [];
@@ -57,28 +84,8 @@ test("Matrix authentication, room access, handoff and concurrent seats", async (
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => server.close());
-  async function post(
-    action,
-    body = {},
-    token = "",
-    status = 200,
-    site = origin,
-  ) {
-    let res = await fetch(
-      "http://127.0.0.1:" + server.address().port + "/api/v1/" + action,
-      {
-        method: "POST",
-        headers: {
-          origin: site,
-          "content-type": "application/json",
-          authorization: "Bearer " + token,
-        },
-        body: JSON.stringify(body),
-      },
-    );
-    a.equal(res.status, status, action);
-    return res.json();
-  }
+  const post = makePoster(server);
+
   const auth = { user: alice, room, access_token: "alice" };
   await post("openid", auth, "", 403, "https://evil.local");
   await post("openid", { ...auth, user: "@a:localhost" }, "", 401);
@@ -115,12 +122,14 @@ test("Matrix authentication, room access, handoff and concurrent seats", async (
       "m.mentions": {},
     },
   ]);
-  a.equal((await post("status", {}, A)).canAnnounce, false);
+  a.equal((await post("status", { id: table.id }, A)).canAnnounce, false);
   table = (await post("join", table, B)).table;
   await post("start", table, B, 403);
   table = (await post("start", table, A)).table;
   await post("move", { ...table, col: 0 }, A);
   await post("move", { ...table, col: 1 }, A, 409);
+
+  // Bob leaves the Matrix room: Alice wins by forfeit instead of the game vanishing.
   users = [alice, bot];
   await post(
     "move",
@@ -129,11 +138,152 @@ test("Matrix authentication, room access, handoff and concurrent seats", async (
     403,
   );
   await post("status", {}, B, 403);
-  a.equal((await post("status", {}, A)).table, null);
+  const afterLeave = (await post("status", { id: table.id }, A)).table;
+  a.equal(afterLeave.state.winner, 0);
+  a.equal(afterLeave.state.forfeit, true);
+  a.deepEqual(afterLeave.left, [bob]);
+
+  // Multiple concurrent tables in the same room work alongside the finished table.
   const next = await post("create", { game: "reversi" }, A);
+  a.equal(next.tables.length, 2);
   await post("announce", next.table, A, 429);
   a.equal(notices.length, 1);
 });
+
+test("Multi-table room, 3-player leave resilience, host migration, remote providers, and auto-discovery", async (t) => {
+  const users = [alice, bob, carol, bot];
+  const revoked = [];
+  let closedCount = 0;
+
+  const server = gateway(
+    {
+      ...env,
+      VTT_URL: "https://vtt.example.org",
+      SCRIBBL_URL: "https://scribbl.example.org",
+      CALL_URL: "https://call.example.org/room",
+      CALL_ORIGINS: "https://call.example.org",
+    },
+    async (url, o = {}) => {
+      if (url === "https://discovered.example.org/.well-known/matrix/server") {
+        return Response.json({
+          "m.server": "fed.discovered.example.org:443",
+        });
+      }
+      if (url.startsWith("https://fed.discovered.example.org/")) {
+        return Response.json({ sub: carol });
+      }
+      if (url.includes("userinfo")) {
+        return Response.json({
+          sub: url.includes("alice") ? alice : bob,
+        });
+      }
+      if (url === "https://scribbl.example.org/v1/lobby") {
+        return new Response("", {
+          status: 302,
+          headers: { location: "/ssrEnterLobby/sc-room-7" },
+        });
+      }
+      if (
+        url.startsWith("https://vtt.example.org/state/") &&
+        o.method === "PUT"
+      ) {
+        closedCount++;
+        return Response.json({ ok: true });
+      }
+      if (url.includes("/members")) {
+        return Response.json({
+          chunk: users.map((u) => ({
+            type: "m.room.member",
+            content: { membership: "join" },
+            event_id: "$" + u,
+            state_key: u,
+          })),
+        });
+      }
+      return Response.json({ ok: true });
+    },
+    {
+      discovery: {
+        lookup: async () => [{ address: "93.184.216.34" }],
+        resolveSrv: async () => {
+          throw Error("ENODATA");
+        },
+      },
+    },
+  );
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+
+  // Verify CSP frame-src and Permissions-Policy include providers and call origin
+  const page = await fetch(
+    "http://127.0.0.1:" + server.address().port + "/call",
+  );
+  a.equal(page.status, 200);
+  const csp = page.headers.get("content-security-policy");
+  a.ok(csp.includes("https://vtt.example.org"));
+  a.ok(csp.includes("https://scribbl.example.org"));
+  a.ok(csp.includes("https://call.example.org"));
+  const pp = page.headers.get("permissions-policy");
+  a.ok(pp.includes('camera=(self "https://call.example.org")'));
+  a.ok(!pp.includes("vtt.example.org"));
+
+  // Authenticate all three users — Carol uses automatic .well-known discovery!
+  const A = (await post("openid", { user: alice, room, access_token: "alice" }))
+    .token;
+  const B = (await post("openid", { user: bob, room, access_token: "bob" }))
+    .token;
+  const C = (await post("openid", { user: carol, room, access_token: "carol" }))
+    .token;
+
+  // Table 1: 3-player Crazy Eights (local)
+  let t1 = (await post("create", { game: "eights" }, A)).table;
+  t1 = (await post("join", { id: t1.id, revision: t1.revision }, B)).table;
+  t1 = (await post("join", { id: t1.id, revision: t1.revision }, C)).table;
+  t1 = (await post("start", { id: t1.id, revision: t1.revision }, A)).table;
+
+  // Table 2: Concurrent VirtualTabletop remote session in the SAME room!
+  let t2 = (await post("create", { game: "vtt-table" }, B)).table;
+  a.equal((await post("status", { lobby: true }, A)).tables.length, 2);
+  t2 = (await post("start", { id: t2.id, revision: t2.revision }, B)).table;
+  a.equal(t2.remote.started, true);
+
+  // Carol late-joins the running VTT session and gets her own launch URL!
+  t2 = (await post("join", { id: t2.id, revision: t2.revision }, C)).table;
+  const launchC = await post("launch", { id: t2.id }, C);
+  a.ok(launchC.url.startsWith("https://vtt.example.org/vtt-"));
+  a.equal(launchC.embeddable, true);
+
+  // Host Bob leaves the running VTT session -> host migrates to Carol, session stays alive!
+  t2 = (await post("leave", { id: t2.id, revision: t2.revision }, B)).table;
+  a.equal(t2.host, carol);
+  a.deepEqual(t2.players, [carol]);
+
+  // Carol leaves last -> VTT session closes cleanly
+  await post("leave", { id: t2.id, revision: t2.revision }, C);
+  a.equal(closedCount, 1);
+
+  // Back to Table 1 (3-player Crazy Eights): Host Alice leaves mid-game -> host migrates to Bob, game continues for Bob & Carol!
+  const afterAliceLeft = await post(
+    "leave",
+    { id: t1.id, revision: t1.revision },
+    A,
+  );
+  a.equal(afterAliceLeft.table.host, bob);
+  a.equal(afterAliceLeft.table.started, true);
+  a.deepEqual(afterAliceLeft.table.left, [alice]);
+  // Bob can still see his private state and the game has NOT ended!
+  const bobView = (await post("status", { id: t1.id }, B)).table;
+  a.equal(bobView.state.winner, null);
+  a.notEqual(bobView.state.currentPlayer, 0); // skipped departed Alice!
+
+  // Providers health endpoint returns status for all local + remote providers
+  const prov = await post("providers", { refresh: false }, B);
+  a.ok(prov.providers.some((p) => p.id === "virtualtabletop"));
+  a.ok(prov.providers.some((p) => p.id === "scribbl"));
+  a.equal(revoked.length, 0);
+});
+
 test("Element Desktop is opt-in and limited to the exact frame origin", async (t) => {
   for (const FRAMES of [
     "vector://evil",
