@@ -1,0 +1,180 @@
+diff --git a/matrix-api.js b/matrix-api.js
+new file mode 100644
+index 0000000..bbb15b3
+--- /dev/null
++++ b/matrix-api.js
+@@ -0,0 +1,96 @@
++// Matrix Activities integration. Only the gateway may provision seats.
++module.exports = ({
++  app,
++  express,
++  crypto,
++  gameRegistry,
++  rooms,
++  createRoom,
++  clearAllRoomTimers,
++}) => {
++  const token = process.env.GAMENEST_TOKEN;
++  if (!token || token.length < 32)
++    throw Error("Set GAMENEST_TOKEN (at least 32 characters)");
++  function auth(req, res, next) {
++    res.set("Cache-Control", "no-store");
++    if (req.get("Authorization") !== "Bearer " + token)
++      return res.sendStatus(401);
++    next();
++  }
++  const window = {};
++  require("node:vm").runInNewContext(
++    require("node:fs").readFileSync(
++      require.resolve("./public/js/lang/catalog-en.js"),
++      "utf8",
++    ),
++    { window },
++  );
++  app.get("/api/games", auth, (req, res) =>
++    res.json(
++      Object.entries(gameRegistry).map(([id, m]) => {
++        const item = window.__LANG.en.catalog[id];
++        return {
++          id,
++          name: item?.name || id,
++          min: m.minPlayers || 2,
++          max: Math.min(64, m.maxPlayers),
++          duration: item?.duration,
++          category:
++            { "Cards & Tiles": "cards", Party: "party" }[item?.category] ||
++            "board",
++        };
++      }),
++    ),
++  );
++  app.post("/api/rooms", auth, express.json(), (req, res) => {
++    const game = req.body?.game;
++    if (typeof game !== "string" || !gameRegistry[game])
++      return res.sendStatus(400);
++    const created = createRoom(null, game, "en");
++    if (!created) return res.sendStatus(422);
++    const { room } = created;
++    rooms.delete(created.roomId);
++    const roomId = crypto.randomBytes(16).toString("hex");
++    room._roomId = roomId;
++    rooms.set(roomId, room);
++    room.players.clear();
++    room.matrixSeats = new Map();
++    room.isPrivate = room.options.isPrivate = true;
++    room._cleanupTimer = setTimeout(() => {
++      if (rooms.get(roomId) === room && !room.players.size)
++        rooms.delete(roomId);
++    }, 900000);
++    res.json({ roomId, private: true, matrixSeats: true });
++  });
++  function find(req, res, next) {
++    const room = rooms.get(req.params.id);
++    if (!room?.matrixSeats) return res.sendStatus(404);
++    res.locals.room = room;
++    next();
++  }
++  app.post("/api/rooms/:id/launch", auth, find, express.json(), (req, res) => {
++    const seats = res.locals.room.matrixSeats;
++    const user = req.body?.user;
++    if (typeof user !== "string" || !user) return res.sendStatus(400);
++    if (!seats.has(user)) seats.set(user, crypto.randomUUID());
++    res.json({ ticket: seats.get(user) });
++  });
++  app.post("/api/rooms/:id/kick", auth, find, express.json(), (req, res) => {
++    const room = res.locals.room;
++    const ticket = room.matrixSeats.get(req.body?.user);
++    if (ticket) {
++      room.matrixSeats.delete(req.body.user);
++      for (const ws of room.players.keys())
++        if (ws.matrixTicket === ticket) ws.terminate();
++    }
++    res.sendStatus(204);
++  });
++  app.delete("/api/rooms/:id", auth, find, (req, res) => {
++    const room = res.locals.room;
++    rooms.delete(req.params.id);
++    clearTimeout(room._cleanupTimer);
++    clearAllRoomTimers(room);
++    for (const ws of room.players.keys()) ws.terminate();
++    res.sendStatus(204);
++  });
++};
+diff --git a/public/js/room-client.js b/public/js/room-client.js
+index d080b27..facc6ff 100644
+--- a/public/js/room-client.js
++++ b/public/js/room-client.js
+@@ -8,7 +8,9 @@
+   }
+   cacheElements();
+
+-  const saved = GNSession.get() || {};
++  const params = new URLSearchParams(location.hash.slice(1));
++  const matrixTicket=params.get('matrixTicket');
++  const saved = matrixTicket ? {game:params.get('game'),roomId:params.get('room')} : GNSession.get() || {};
+   let game = saved.game || null;
+   const roomId = saved.roomId || null;
+   let playerIndex = parseInt(saved.playerIndex);
+@@ -660,7 +662,7 @@
+   }
+
+   function joinRoom() {
+-    send('join_room', { roomId, resumeToken, lang: window.__ACTIVE_LANG || 'zh' });
++    send('join_room', { roomId, matrixTicket, resumeToken, lang: window.__ACTIVE_LANG || 'zh' });
+   }
+
+   // Connect only when no socket is open or opening (retry timer and visibilitychange both use this).
+diff --git a/server.js b/server.js
+index 8d6c9e6..6b26b70 100644
+--- a/server.js
++++ b/server.js
+@@ -178,7 +178,7 @@ app.get('/api/rooms', (req, res) => {
+   const list = [];
+   const now = Date.now();
+   for (const [roomId, room] of rooms) {
+-    if (room.isPrivate) continue;
++    if (room.isPrivate || room.matrixSeats) continue;
+     if (room.phase === 'playing') continue;
+     const botCount = room.bots ? room.bots.size : 0;
+     const humanCount = room.players ? room.players.size : 0;
+@@ -440,6 +440,7 @@ wss.on('close', () => clearInterval(wssHeartbeat));
+
+ // ---- Room & Game Management ----
+ const rooms = new Map();
++require('./matrix-api')({app,express,crypto,gameRegistry,rooms,createRoom,clearAllRoomTimers});
+
+ // Short memorable room IDs: 3-4 char alphanumeric, easy to type & share
+ function generateRoomId(minLen) {
+@@ -1744,13 +1745,22 @@ wss.on('connection', (ws) => {
+
+     // --- join_room ---
+     if (type === 'join_room') {
+-      const { roomId, resumeToken, lang } = data || {};
++      const { roomId, lang } = data || {};
++      let resumeToken=data?.resumeToken;
+       ws._agent = !!(data && data.agent);
+       const room = typeof roomId === 'string' ? rooms.get(roomId) : null;
+       if (!room) {
+         ws.send(JSON.stringify({ type: 'error', code: 'ROOM_NOT_FOUND', message: serverT(currentRoom, 'room_not_found') }));
+         return;
+       }
++      if (room.matrixSeats) {
++        if (![...room.matrixSeats.values()].includes(data?.matrixTicket)) {
++          ws.send(JSON.stringify({type:'error',code:'ROOM_NOT_FOUND',message:'Seat required'}));
++          return;
++        }
++        ws.matrixTicket=data.matrixTicket;
++        resumeToken=data.matrixTicket;
++      }
+       if (currentRoom && currentRoom !== room) leaveCurrentRoom();
+       // Resume an existing seat after returning to the lobby / temporary disconnect.
+       const hasToken = typeof resumeToken === 'string' && !!resumeToken;
+@@ -1859,7 +1869,7 @@ wss.on('connection', (ws) => {
+         ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'room_full') }));
+         return;
+       }
+-      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: crypto.randomUUID(), disconnectedAt: null, spectator });
++      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: room.matrixSeats ? ws.matrixTicket : crypto.randomUUID(), disconnectedAt: null, spectator });
+       // Nobody else here: a host who left hands over to the newcomer, one who only dropped keeps the role
+       const newHost = hostGone ? pickNewHost(room) : null;
+       const hostMoved = !!newHost && (newHost !== ws || hostLeft);

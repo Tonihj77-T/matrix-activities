@@ -134,11 +134,38 @@ function createGameNestProvider(config, request = fetch) {
         throw Error("Invalid GameNest room response");
       return {
         externalId: String(code),
-        meta: { remoteGame, password: data.password || null },
+        meta: {
+          remoteGame,
+          password: data.password || null,
+          matrixSeats: data.matrixSeats === true,
+        },
       };
     },
     async issueLaunch({ externalId, gameId, userId, displayName, meta }) {
       const remoteGame = meta?.remoteGame || remoteIdMap.get(gameId) || gameId;
+      if (meta?.matrixSeats) {
+        const res = await request(
+          baseUrl + "/api/rooms/" + encodeURIComponent(externalId) + "/launch",
+          {
+            method: "POST",
+            headers: { ...authHeaders(), "Content-Type": "application/json" },
+            body: JSON.stringify({ user: userId }),
+            redirect: "error",
+            signal: AbortSignal.timeout(5000),
+          },
+        );
+        if (!res.ok) throw Error("GameNest seat unavailable");
+        const { ticket } = await res.json();
+        if (typeof ticket !== "string" || ticket.length < 32)
+          throw Error("Invalid GameNest ticket");
+        const url = new URL(baseUrl + "/game.html");
+        url.hash = new URLSearchParams({
+          game: remoteGame,
+          room: externalId,
+          matrixTicket: ticket,
+        }).toString();
+        return { url: url.href, embeddable };
+      }
       const url = new URL(baseUrl + "/");
       url.searchParams.set("game", remoteGame);
       url.searchParams.set("room", externalId);
