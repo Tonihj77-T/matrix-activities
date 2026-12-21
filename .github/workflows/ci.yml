@@ -9,6 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -22,5 +23,5 @@ jobs:
       - run: CHROMIUM="$(command -v google-chrome)" ./integration.sh
       - run: docker compose --env-file .env.example up --build --wait --wait-timeout 120
       - run: curl --fail http://127.0.0.1:13000/widget && curl --fail http://127.0.0.1:13000/call && curl --fail http://127.0.0.1:13000/health
-      - run: docker compose --env-file .env.example down -v
+      - run: '[ -f .env.example ] && docker compose --env-file .env.example down -v || true'
         if: always()
