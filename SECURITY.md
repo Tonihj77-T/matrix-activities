@@ -1,31 +1,34 @@
 Vorabversion. Sicherheitsprobleme bitte vertraulich über GitHub Private Vulnerability Reporting melden, soweit aktiviert. Keine Tokens, Raumdaten oder Karten in Issues posten.
 
-GameNest: Kein öffentlicher Betrieb des LAN-Servers. server.js exponiert /network-info, /api/rooms, /api/seat-status und Debug-Routen. Nur die Regelmodule für Schach, Reversi, Vier in einer Reihe und Old Maid werden geladen. Keine fremden Renderer, Grafiken oder Marken-Kartenspiele. Wilde Acht wird separat über die MIT-deklarierten Crazy-Eights-Regelmodule geladen. Die npm-Pakete enthalten keine eigenen Lizenzdateien. Herkunft und Rechte vor öffentlicher Distribution abschließend klären.
+## Provider-Sicherheit
 
-Referenzstände für weitere Prüfung (keine Freigabe oder eingebundene Abhängigkeit):
-- tannerkrewson/rocketcrab 1ddb4f16b15ce81f150d399c9365809f101880a2
-- ArnoldSmith86/virtualtabletop cdc2a5e0f9d36532fc0e66f4447355d016544ddf
-- nordeck/matrix-widget-toolkit 9b66646f99b5ce4b5f251c155e4dfd3f54e24d78
+- **Lokale Regelmodule**: Nur geprüfte Module aus `vendor/`, `eights.js` und `providers/builtin/` laufen im Gateway-Prozess. Es wird kein fremder Code dynamisch nachgeladen.
+- **Externe Provider (`kind: "remote"`)**: GameNest-Remote, VirtualTabletop, Scribble.rs und das generische HTTP-Protokoll verlangen ausnahmslos saubere `https://`-URLs ohne eingebettete Zugangsdaten. Zurückgelieferte Launch-URLs werden gegen die deklarierten Provider-Origins geprüft.
+- **Iframe-Isolation**: Externe Spiele-Iframes laufen mit `sandbox="allow-scripts allow-same-origin allow-forms allow-popups"`, `referrerpolicy="no-referrer"` und erhalten **keine** Kamera-, Mikrofon- oder Bildschirmfreigabe-Rechte.
+- **Call-Isolation**: `Permissions-Policy` erlaubt `camera`, `microphone` und `display-capture` ausschließlich dann und nur für die explizit konfigurierten `CALL_ORIGINS`. Ohne `CALL_ORIGINS` bleiben alle Medienrechte vollständig gesperrt (`camera=(), microphone=(), display-capture=()`).
+
+## Automatische Homeserver-Discovery und SSRF-Schutz
+
+Bei `DISCOVERY=auto` (Standard) löst `discovery.js` unbekannte Matrix-Servernamen nach Matrix-Föderationsspezifikation auf (`.well-known/matrix/server` -> DNS SRV `_matrix-fed._tcp` / `_matrix._tcp` -> `:8448`).
+
+- Statische Einträge in `ISSUERS` haben stets Vorrang. Mit `DISCOVERY=static` wird jede automatische Auflösung deaktiviert.
+- Vor jeder ausgehenden Discovery-Anfrage und nach jeder `.well-known`- oder SRV-Delegation wird der Hostname per DNS aufgelöst. Alle nicht-öffentlichen IPv4- und IPv6-Bereiche (Loopback, RFC 1918, CGNAT, Link-Local / Cloud-Metadaten `169.254.0.0/16`, ULA `fc00::/7`, Multicast, IPv4-mapped `::ffff:0:0/96` auf private IPs) sowie rohe IP-Literale werden strikt blockiert.
+- HTTP-Weiterleitungen sind deaktiviert (`redirect: "error"`), Antworten auf `.well-known/matrix/server` sind auf 16 KB und 5 Sekunden begrenzt, und der Discovery-Cache ist größenbegrenzt (512 Einträge mit TTL).
+- Über `ALLOWED_SERVERS` und `DENIED_SERVERS` lassen sich zulässige Föderationsdomains zusätzlich einschränken.
 
 ## Betrieb und Datenschutz
 
-Der Homeserver des Bots liefert die Mitgliedschaft. Für Statusabfragen wird die Antwort pro Raum vier Sekunden zwischengespeichert. Spielaktionen und die Code-Einlösung prüfen die Mitgliedschaft erneut. Abmelden sperrt auch offene Übergabecodes der Sitzung. Dazu kommen mögliche Verzögerungen der Föderation. Bei veränderter Join-Event-ID (auch nach Profiländerungen) muss sich der Benutzer neu anmelden. Der nächste berechtigte Zugriff beendet einen Tisch mit veralteter Sitzbindung. Bei Homeserver-Fehlern werden keine neuen Züge zugelassen. Bereits im Browser gesehene Informationen können nicht zurückgerufen werden.
+Der Homeserver des Bots liefert die Mitgliedschaft. Für Statusabfragen wird die Antwort pro Raum vier Sekunden zwischengespeichert. Spielaktionen und Code-Einlösung prüfen die Mitgliedschaft erneut. Abmelden sperrt auch offene Übergabecodes der Sitzung. Verlässt ein Benutzer den Matrix-Raum, wird er aus aktiven Tischen entfernt (Aufgabe bei 2-Personen-Spielen, Weiterspielen bei 3+-Personen-Spielen und externen Providern, mit automatischer Gastgeber-Migration und Widerruf beim Remote-Provider).
 
-Der Bot prüft Anmeldebefehle nur auf ausdrückliche Bestätigung. Er ruft dazu bis zu zehn Nachrichten des angegebenen Senders ab. Keine Nachrichtentexte werden protokolliert. Der Betreiber und der Homeserver sind Vertrauensstellen. Die Spielzüge sind über TLS geschützt, nicht Ende-zu-Ende verschlüsselt. Private Karten liegen im Klartext im Serverzustand. Volume und Backups verschlüsseln und nur Administratoren zugänglich machen.
+Der Bot prüft Anmeldebefehle nur auf ausdrückliche Bestätigung in unverschlüsselten Räumen. Keine Nachrichtentexte werden protokolliert. Spielzüge lokaler Module sind über TLS geschützt, nicht Ende-zu-Ende verschlüsselt.
 
-SQLite speichert Raum, MXIDs, Mitgliedschaftsereignis-IDs und Spielzustand bis zwei Stunden nach der letzten Aktion. Sitzungen gelten eine Stunde, Handoff-Codes 60 Sekunden, Bestätigungen zwei Minuten. Schlüssel werden gehasht, verbrauchte OpenID-Hashes einen Tag gesperrt. Nur Issuer mit entsprechend kurzlebigen OpenID-Tokens freigeben. Bereinigung im Minutentakt ist keine sichere Löschung aus WAL oder Backups. Bei kompromittiertem Bot Token am Homeserver widerrufen, Ersatz konfigurieren, Dienst stoppen und Sitzungsdaten löschen.
+SQLite speichert Schlüssel in `keys` und aktive Tische in `sessions` (inklusive automatischer Migration aus der früheren `rooms`-Tabelle) bis zwei Stunden nach der letzten Aktion. Sitzungen gelten eine Stunde, Handoff-Codes 60 Sekunden, Bestätigungen zwei Minuten. Schlüssel werden mit SHA-256 gehasht, verbrauchte OpenID-Token-Hashes 24 Stunden gesperrt.
 
-Vor dem Internetbetrieb eine zusätzliche Ratenbegrenzung pro Client am Reverse-Proxy konfigurieren. Der Prozess zählt Anfragen anhand der unmittelbaren Quelladresse. Ein gemeinsamer Proxy teilt sein Budget unter allen Nutzern. Keine weiteren Seiten auf der Activities-Origin hosten. Nur kontrollierte Widget-Hosts eintragen. Das Gateway lädt geprüfte Regelmodule im selben Prozess und bietet keine Sandbox für fremden Code.
+Vor dem Internetbetrieb eine zusätzliche Ratenbegrenzung pro Client am Reverse-Proxy konfigurieren. Keine weiteren Seiten auf der Activities-Origin hosten.
 
 ## Sicherung und Updates
 
-Vor einem Update Image-ID und Git-Commit notieren, Dienst mit docker compose stop anhalten und das gesamte Volume einschließlich WAL und SHM sichern. Für eine Wiederherstellung in ein leeres Volume kopieren, Besitz UID 1000 prüfen, mit der passenden früheren Image-Version starten. Abgelaufene oder widerrufene Sitzungen aus Sicherungen können erneut gültig werden. Vor Wiederfreigabe die Tabellen keys und rooms im gestoppten Dienst leeren, wenn die Sicherung nicht vertrauenswürdig aktuell ist. Healthcheck, Anmeldung und Testpartie in einem getrennten Raum wiederholen. Keine parallelen Instanzen mit gemeinsamem Volume betreiben.
-
-Upstream-Wechsel nur nach Prüfung von NOTICE, Quellvergleich, npm audit, Tests und Sichtkontrolle der privaten Spielansichten. Das Image enthält /app/sbom.json für npm-Pakete. Die kopierten GameNest-Dateien sind separat in NOTICE dokumentiert.
-
 ### Online-Sicherung für Spielstände
-
-Im laufenden Compose-Dienst erzeugt der folgende Befehl eine konsistente SQLite-Kopie im Volume. Der Zieldateiname muss neu sein.
 
 ```sh
 docker compose exec -T activities node snapshot.js /data/activities.db /data/save.db
@@ -33,10 +36,8 @@ umask 077
 docker compose cp activities:/data/save.db ./save.db
 ```
 
-Die Kopie enthält aktive Tische einschließlich privater Karten und die Sperrliste benutzter OpenID-Tokens. Sitzungen, Anmeldeanfragen und Übergabecodes werden entfernt. Das Werkzeug prüft die Integrität und überschreibt keine vorhandene Datei. Die Kopie verschlüsselt außerhalb des Servers sichern und nicht mehr benötigte Kopien aus dem Volume entfernen.
-
-Zur Wiederherstellung den Dienst stoppen, die aktuelle Datenbank mit allen SQLite-Nebendateien separat sichern und ein leeres Volume vorbereiten. Darin mit Node 24 als UID 1000 `node snapshot.js /pfad/zur/save.db /data/activities.db` ausführen. Erst danach den Dienst starten. Die ursprüngliche Frist von zwei Stunden ab letzter Aktion bleibt erhalten. Alle Spieler müssen sich neu anmelden. Nach einem Restore kann der Stand der OpenID-Sperrliste veraltet sein. Vor Freigabe die maximale Tokenlaufzeit der konfigurierten Issuer abwarten.
+Die Kopie enthält aktive Tische (`sessions`) und die Sperrliste benutzter OpenID-Tokens (`used`). Sitzungen, Anmeldeanfragen und Übergabecodes werden entfernt.
 
 ### Optionale Ankündigungen
 
-ROOM_NOTICES ist standardmäßig deaktiviert. Der Server prüft vor dem Versand Mitgliedschaft, Gastgeberrolle, Raumverschlüsselung, Schreibrechte und Tischrevision. Er erzeugt den Nachrichtentext aus festen Spielenamen und der konfigurierten Origin. Zugangsdaten, Sitzplätze und Karten werden nicht übermittelt. Ein stabiler Matrix-Transaktionsbezeichner schützt Wiederholungen, SQLite speichert einen gehashten Versandvermerk für 24 Stunden und die Raumsperre für 60 Sekunden. Eine Ankündigung ist für alle Nutzer mit Zugriff auf den Raumverlauf sichtbar und kann über Föderation repliziert werden.
+`ROOM_NOTICES` ist standardmäßig deaktiviert. Der Server prüft Mitgliedschaft, Gastgeberrolle, Raumverschlüsselung, Schreibrechte und Tischrevision. Höchstens eine Nachricht pro Tisch und eine pro Minute pro Raum.
