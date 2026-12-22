@@ -263,8 +263,8 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
     ]);
     await one.getByText("Vier in einer Reihe").click();
     if (!real) {
-      one.once("dialog", (dialog) => dialog.accept());
       await one.getByText("Im Raum ankündigen").click();
+      await one.getByRole("button", { name: "Jetzt senden" }).click();
       await one.getByText("Im Raum ankündigen").waitFor({ state: "detached" });
       const history = await mx(
         "rooms/" + encodeURIComponent(room) + "/messages?dir=b&limit=10",

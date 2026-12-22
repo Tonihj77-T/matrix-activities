@@ -152,7 +152,12 @@ function runtime(providers = local) {
       case "move": {
         check(entry.kind === "local", 400);
         check(i >= 0 && !leftList(t).includes(u), 403);
-        check(t.state?.currentPlayer === i && t.state.winner === null, 409);
+        const allowOutOfTurn = b.catchUno === true && entry.renderer === "uno";
+        check(
+          (allowOutOfTurn || t.state?.currentPlayer === i) &&
+            t.state.winner === null,
+          409,
+        );
         check(provider.move(t.game, t.state, i, b));
         advanceAbandoned(provider, t);
         break;

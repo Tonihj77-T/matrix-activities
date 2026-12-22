@@ -7,7 +7,7 @@ const https = require("node:https");
 const net = require("node:net");
 
 const HOSTNAME_RE =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
 const MAX_WELL_KNOWN_BYTES = 16384;
 const MAX_RESPONSE_BYTES = 65536;
 const POSITIVE_TTL_MS = 30 * 60 * 1000;
@@ -285,7 +285,8 @@ function createDiscovery(
   const cache = new Map();
 
   function cacheSet(key, value, ttlMs) {
-    if (cache.size >= MAX_CACHE_ENTRIES) {
+    if (cache.has(key)) cache.delete(key);
+    else if (cache.size >= MAX_CACHE_ENTRIES) {
       const firstKey = cache.keys().next().value;
       cache.delete(firstKey);
     }

@@ -45,12 +45,24 @@ let de = (params.get("lang") || prefs.getItem("lang")) !== "en",
 $("#lang").textContent = de ? "EN" : "DE";
 document.documentElement.lang = de ? "de" : "en";
 $("#lang").onclick = () => {
+  de = !de;
+  T = (a, b) => (de ? a : b);
   prefs.setItem("lang", de ? "en" : "de");
+  $("#lang").textContent = de ? "EN" : "DE";
+  document.documentElement.lang = de ? "de" : "en";
   if (prefs.memory || params.has("lang")) {
     const url = new URL(location.href);
     url.searchParams.set("lang", de ? "en" : "de");
-    location.replace(url);
-  } else location.reload();
+    history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }
+  notice.textContent = "";
+  last = "";
+  if (current) {
+    updateCallPane();
+    draw();
+  } else {
+    login();
+  }
 };
 
 const savedLayout = prefs.getItem("callLayout");
@@ -65,12 +77,13 @@ let token = sessions.getItem(store),
   pendingUno = false,
   pendingConfirm = null,
   pendingHandoff = null,
+  handoffTimer = null,
   rulesOpen = false,
   busy = false,
   polling = false,
   syncSeq = 0,
   last = "",
-  lastTableKey = "",
+  lastTurnKey = "",
   activeTableId = null,
   inLobby = false,
   categoryFilter = "all",
@@ -99,17 +112,23 @@ function btn(label, fn, p = root, cls = "") {
 }
 
 async function run(fn) {
-  if (busy) return;
+  if (busy) return false;
   busy = true;
   notice.textContent = "";
   try {
     await fn();
+    return true;
   } catch (e) {
     notice.textContent =
       (e.code === "occupied" &&
         T(
           "Dieser Spielserver wird gerade in einem anderen Raum genutzt. Bitte später erneut versuchen.",
           "This game server is currently busy in another room. Try again later.",
+        )) ||
+      (e.code === "challenge_missing" &&
+        T(
+          "Bestätigungsbefehl im Raum noch nicht gefunden. Bitte erneut prüfen.",
+          "Confirmation command not found in room yet. Please try again.",
         )) ||
       {
         401: T(
@@ -128,6 +147,11 @@ async function run(fn) {
           "Verschlüsselter Raum. Bitte im Widget anmelden.",
           "Encrypted room. Sign in via widget.",
         ),
+        413: T("Anfrage zu groß.", "Request too large."),
+        422: T(
+          "Aktion nicht möglich. Rechte und Raumeinstellungen prüfen.",
+          "Action unavailable. Check permissions and room settings.",
+        ),
         429: T(
           "Zu viele Anfragen. Kurz warten.",
           "Too many requests. Please wait.",
@@ -137,13 +161,22 @@ async function run(fn) {
           "Externer Spiele-Provider nicht erreichbar.",
           "External game provider unreachable.",
         ),
+        503: T(
+          "Dienst vorübergehend nicht verfügbar.",
+          "Service temporarily unavailable.",
+        ),
       }[e.status] ||
       T(
         "Verbindung fehlgeschlagen. Matrix und Netzwerk prüfen.",
         "Connection failed. Check Matrix and network.",
       );
     if (token && (e.status === 401 || (e.status === 403 && e.auth))) reset();
-    else if (token && e.status === 409 && !polling) {
+    else if (
+      token &&
+      e.status === 409 &&
+      e.code !== "challenge_missing" &&
+      !polling
+    ) {
       setTimeout(() => {
         if (token && !busy && !polling) {
           polling = true;
@@ -155,6 +188,7 @@ async function run(fn) {
         }
       }, 0);
     }
+    return false;
   } finally {
     busy = false;
   }
@@ -230,6 +264,7 @@ function updateCallPane() {
     "compact" + (callVisible ? " active" : ""),
   );
   toggleBtn.type = "button";
+  toggleBtn.setAttribute("aria-pressed", String(Boolean(callVisible)));
   toggleBtn.onclick = () => {
     callVisible = !callVisible;
     updateCallPane();
@@ -248,6 +283,7 @@ function updateCallPane() {
         "compact" + (callLayout === mode ? " active" : ""),
       );
       b.type = "button";
+      b.setAttribute("aria-pressed", String(callLayout === mode));
       b.onclick = () => {
         if (!VALID_LAYOUTS.has(mode)) return;
         callLayout = mode;
@@ -380,7 +416,27 @@ async function ensureExternalStage(t) {
     }
   } catch {
     if (reqId !== externalReqId) return;
-    clearExternalStage();
+    pendingExternalTableId = null;
+    mountedExternal = { tableId: null, url: null, embeddable: false };
+    externalStage.replaceChildren();
+    externalStage.hidden = false;
+    const errBox = el("div", "", externalStage, "external-error");
+    el(
+      "p",
+      T(
+        "Start-Link konnte nicht abgerufen werden.",
+        "Could not fetch activity launch link.",
+      ),
+      errBox,
+    );
+    const retry = el(
+      "button",
+      T("Erneut versuchen", "Retry"),
+      errBox,
+      "compact primary",
+    );
+    retry.type = "button";
+    retry.onclick = () => ensureExternalStage(t);
     notice.textContent = T(
       "Start-Link konnte nicht abgerufen werden.",
       "Could not fetch activity launch link.",
@@ -395,13 +451,17 @@ function reset() {
   activeTableId = null;
   inLobby = false;
   last = "";
-  lastTableKey = "";
+  lastTurnKey = "";
   selected = null;
   pendingPromotion = null;
   pendingSuitCard = null;
   pendingUno = false;
   pendingConfirm = null;
   pendingHandoff = null;
+  if (handoffTimer) {
+    clearTimeout(handoffTimer);
+    handoffTimer = null;
+  }
   rulesOpen = false;
   document.title = "Matrix Activities";
   flipOverrides.clear();
@@ -445,8 +505,11 @@ function login() {
         ready = true;
         w.disabled = false;
       });
+    const browserParams = new URLSearchParams({ roomId: room });
+    if (params.has("lang")) browserParams.set("lang", de ? "de" : "en");
+    if (requestedCallUrl) browserParams.set("callUrl", requestedCallUrl);
     const a = el("a", T("Browser öffnen", "Open browser"), widgetRow);
-    a.href = "/?roomId=" + encodeURIComponent(room);
+    a.href = "/?" + browserParams.toString();
     a.target = "_blank";
     a.rel = "noopener";
   }
@@ -462,8 +525,9 @@ function login() {
   btn(
     T("Bestätigungscode anfordern", "Request confirmation code"),
     async () => {
+      const roomTrimmed = r.value.trim();
       const { command, proof } = await api("challenge", {
-        room: r.value.trim(),
+        room: roomTrimmed,
         user: u.value.trim(),
       });
       root.replaceChildren();
@@ -477,7 +541,7 @@ function login() {
         ),
         confirmCard,
       );
-      el("p", r.value, confirmCard, "auth-room");
+      el("p", roomTrimmed, confirmCard, "auth-room");
       el("code", command, confirmCard, "auth-code");
       const actions = el("div", "", confirmCard, "auth-actions");
       btn(
@@ -550,20 +614,48 @@ async function sync(
     ) {
       flipOverrides.delete(nextTable.id);
     }
-    const nextTableKey = nextTable
-      ? nextTable.id + ":" + nextTable.revision
+    const nextTurnKey = nextTable
+      ? JSON.stringify([
+          nextTable.id,
+          nextTable.players.indexOf(result.user),
+          nextTable.state?.currentPlayer ?? null,
+          nextTable.state?.winner ?? null,
+          nextTable.state?.phase ?? null,
+          nextTable.state?.drawnCardId ?? null,
+          nextTable.state?.hand?.length ?? null,
+          nextTable.state?.moveCount ?? null,
+          nextTable.state?.lastMove ?? null,
+        ])
       : "lobby";
-    const tableChanged = nextTableKey !== lastTableKey;
-    if (tableChanged) {
+    const turnChanged = nextTurnKey !== lastTurnKey;
+    if (turnChanged || (action === "move" && extra.catchUno !== true)) {
       selected = null;
       pendingPromotion = null;
       pendingSuitCard = null;
       pendingUno = false;
-      pendingConfirm = null;
-      if (!nextTable || nextTable.id !== prevTable?.id) {
-        rulesOpen = false;
+      lastTurnKey = nextTurnKey;
+    }
+    if (pendingConfirm) {
+      const isHostNext = nextTable
+        ? (nextTable.host || nextTable.players[0]) === result.user
+        : false;
+      const isActiveNext = nextTable
+        ? nextTable.players.includes(result.user) &&
+          !(nextTable.left || []).includes(result.user)
+        : false;
+      if (
+        !nextTable ||
+        nextTable.id !== prevTable?.id ||
+        (pendingConfirm.id === "announce" &&
+          (nextTable.started || !result.canAnnounce)) ||
+        (pendingConfirm.id === "close" && !isHostNext) ||
+        (pendingConfirm.id === "leave" && !isActiveNext)
+      ) {
+        pendingConfirm = null;
       }
-      lastTableKey = nextTableKey;
+    }
+    if (!nextTable || nextTable.id !== prevTable?.id) {
+      rulesOpen = false;
     }
     // Preserve search box focus & cursor when a background poll updates the lobby
     const activeEl = document.activeElement;
@@ -635,6 +727,14 @@ function draw() {
       async () => {
         const { code } = await api("handoff");
         pendingHandoff = { code, expiresAt: Date.now() + 60000 };
+        if (handoffTimer) clearTimeout(handoffTimer);
+        handoffTimer = setTimeout(() => {
+          handoffTimer = null;
+          if (pendingHandoff && pendingHandoff.expiresAt <= Date.now()) {
+            pendingHandoff = null;
+            if (current) draw();
+          }
+        }, 60050);
         draw();
       },
       ctxActions,
@@ -652,9 +752,20 @@ function draw() {
       a.rel = "noopener";
       a.onclick = () => {
         pendingHandoff = null;
+        if (handoffTimer) {
+          clearTimeout(handoffTimer);
+          handoffTimer = null;
+        }
+        setTimeout(() => {
+          if (current) draw();
+        }, 0);
       };
     } else {
       pendingHandoff = null;
+      if (handoffTimer) {
+        clearTimeout(handoffTimer);
+        handoffTimer = null;
+      }
     }
   }
   btn(
@@ -801,6 +912,7 @@ function draw() {
           "compact" + (categoryFilter === c ? " active" : ""),
         );
         fb.type = "button";
+        fb.setAttribute("aria-pressed", String(categoryFilter === c));
         fb.onclick = () => {
           categoryFilter = c;
           last = JSON.stringify({ result: current, inLobby, categoryFilter });

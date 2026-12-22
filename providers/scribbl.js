@@ -112,6 +112,7 @@ function createScribblProvider(config, request = fetch) {
           .filter(
             ([key, value]) =>
               ["usersession", "lobby-id"].includes(key) &&
+              typeof value === "string" &&
               /^[a-zA-Z0-9_-]+$/.test(value),
           ),
       );

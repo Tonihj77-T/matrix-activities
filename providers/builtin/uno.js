@@ -101,12 +101,13 @@ function computeLegalActions(state, seat) {
     canCatchUno: false,
     canCallUno: false,
   };
-  if (state.winner !== null || state.currentPlayer !== seat) return empty;
-
+  if (state.winner !== null) return empty;
   const canCatchUno =
     state.unoVulnerable !== null &&
     state.unoVulnerable !== seat &&
     state.hands[state.unoVulnerable]?.length === 1;
+  if (state.currentPlayer !== seat) return { ...empty, canCatchUno };
+
   const canCallUno =
     state.unoVulnerable === seat && state.hands[seat]?.length === 1;
 
@@ -266,10 +267,13 @@ function finishGame(state, winner) {
 
 function handleMove(move, state, seat) {
   if (state.winner !== null) return "Game over";
-  if (seat !== state.currentPlayer) return "Not your turn";
   if (!move || typeof move !== "object") return "Invalid move";
+  if (!Number.isInteger(seat) || seat < 0 || seat >= state.hands.length) {
+    return "Invalid seat";
+  }
 
-  // Catch another player who dropped to 1 card without declaring UNO.
+  // Catch another player who dropped to 1 card without declaring UNO
+  // (allowed out of turn so 2-player Skip/Reverse/Draw 2 remain catchable).
   if (move.catchUno === true) {
     const target = state.unoVulnerable;
     if (target === null || target === seat || state.hands[target]?.length !== 1)
@@ -285,6 +289,8 @@ function handleMove(move, state, seat) {
     };
     return null;
   }
+
+  if (seat !== state.currentPlayer) return "Not your turn";
 
   // Late self-call if turn returned to the vulnerable player before being caught.
   if (move.callUno === true) {
@@ -421,11 +427,18 @@ function handleMove(move, state, seat) {
 
   if (hand.length === 0) {
     state.currentColor = card.color === "wild" ? move.color : card.color;
+    let penaltyDrawn = 0;
+    if (card.value === "draw2" || card.value === "wild4") {
+      const target = nextSeat(state, seat, 1);
+      const count = card.value === "draw2" ? 2 : 4;
+      penaltyDrawn = drawCards(state, target, count).length;
+    }
     state.lastEvent = {
       type: "win-play",
       actor: seat,
       card: { color: card.color, value: card.value },
       color: state.currentColor,
+      ...(penaltyDrawn ? { count: penaltyDrawn } : {}),
     };
     finishGame(state, seat);
     return null;
@@ -554,6 +567,7 @@ function playerView(state, seat) {
     currentColor: state.currentColor,
     discardTop: top ? { color: top.color, value: top.value } : null,
     stockCount: state.drawPile.length,
+    recyclableCount: Math.max(0, state.discardPile.length - 1),
     hand: (state.hands[seat] || []).map((c) => ({
       id: c.id,
       color: c.color,
@@ -569,6 +583,10 @@ function playerView(state, seat) {
     pendingWild4: safePending,
     lastEvent: state.lastEvent ? { ...state.lastEvent } : null,
     winPoints: state.winner !== null ? state.winPoints || 0 : null,
+    scores:
+      state.winner !== null && Array.isArray(state.scores)
+        ? [...state.scores]
+        : null,
     legalActions: computeLegalActions(state, seat),
   };
 }

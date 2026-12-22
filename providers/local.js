@@ -158,7 +158,7 @@ function adapt(id, version, manifest, load) {
         if (opt) {
           return (
             engine.handleMove(
-              { cardId: opt.cardId, color: opt.calledColors?.[0], uno: true },
+              { cardId: opt.cardId, color: opt.calledColors?.[0], uno: false },
               state,
               seat,
             ) === null

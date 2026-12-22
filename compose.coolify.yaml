@@ -116,6 +116,8 @@ services:
       - traefik.http.routers.activities-gamenest.tls.certresolver=letsencrypt
       - traefik.http.routers.activities-gamenest.service=activities-gamenest
       - traefik.http.services.activities-gamenest.loadbalancer.server.port=39818
+      - traefik.http.routers.activities-gamenest.middlewares=activities-gamenest-headers
+      - "traefik.http.middlewares.activities-gamenest-headers.headers.contentSecurityPolicy=frame-ancestors ${ORIGIN:-https://activities.tonihj77.de} ${FRAMES:-https://app.element.io https://app.sable.moe https://ketesa.tonihj77.de vector://vector}"
 
   vtt:
     image: arnoldsmith86/virtualtabletop:latest

@@ -365,7 +365,7 @@ test(
     assert.equal(await page.locator(".xq-token").count(), 32);
     await post("close", { id: xq.id, revision: xq.revision }, tokA);
 
-    // 5. UNO: verify UNO table, card back, discard card, color pill, direction pill, and sorted hand
+    // 5. UNO: verify UNO table, artwork, interaction (play/draw/color), mobile layout, and in-place lang switch
     let uno = (await post("create", { game: "uno" }, tokA)).table;
     uno = (await post("join", { id: uno.id, revision: uno.revision }, tokB))
       .table;
@@ -380,7 +380,42 @@ test(
     assert.equal(await page.locator(".uno-color-pill").count(), 1);
     assert.equal(await page.locator(".uno-direction-pill").count(), 1);
     assert.ok((await page.locator(".uno-hand .uno-card").count()) >= 7);
-    await post("close", { id: uno.id, revision: uno.revision }, tokA);
+
+    // Toggle language in-place and confirm English labels appear without reload
+    await page.locator("#lang").click();
+    await page.getByText(/Your hand/).waitFor();
+    await page.locator("#lang").click();
+    await page.getByText(/Deine Hand/).waitFor();
+
+    // Perform a legal move via the real UNO UI when it's Alice's turn
+    if (uno.state.currentPlayer === 0) {
+      if (uno.state.legalActions.initialColorChoices.length) {
+        await page.locator(".uno-color-choice-btn").first().click();
+        await page.locator(".uno-event-bar").waitFor();
+      } else if (await page.locator(".pile-draw-btn:not(:disabled)").count()) {
+        await page.locator(".pile-draw-btn").click();
+        await page.waitForTimeout(200);
+      }
+    }
+    const prevSize = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    );
+    assert.equal(
+      overflow,
+      false,
+      "UNO mobile view should not overflow horizontally",
+    );
+    await page.setViewportSize(prevSize);
+    await post(
+      "close",
+      {
+        id: uno.id,
+        revision: (await post("status", { id: uno.id }, tokA)).table.revision,
+      },
+      tokA,
+    );
 
     assert.deepEqual(errors, []);
   },

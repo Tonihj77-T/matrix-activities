@@ -1,7 +1,12 @@
 // One dedicated upstream per provider. The upstream must have no public listener.
 const http = require("node:http");
-const { randomBytes } = require("node:crypto");
+const { randomBytes, createHash, timingSafeEqual } = require("node:crypto");
 const secret = () => randomBytes(32).toString("base64url");
+const digest = (v) => createHash("sha256").update(String(v)).digest();
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  return timingSafeEqual(digest(a), digest(b));
+}
 const storageScript = require("node:fs").readFileSync(
   require.resolve("./frame-storage.js"),
 );
@@ -64,7 +69,7 @@ module.exports = function protect(provider, config) {
       .find((x) => x.startsWith(cookie + "="))
       ?.slice(cookie.length + 1);
     if (!value) return;
-    return [...seats.values()].find((s) => s.key === value);
+    return [...seats.values()].find((s) => safeEqual(s.key, value));
   }
   function proxy(req, res, head, seat) {
     const upgrade = head !== undefined;
@@ -106,13 +111,16 @@ module.exports = function protect(provider, config) {
       path: req.url,
       headers,
     });
+    if (!upgrade) out.setTimeout(15000, () => out.destroy());
     seat.connections.add(out);
     res.once("close", () => {
       seat.connections.delete(out);
       out.destroy();
     });
+    req.on("error", () => out.destroy());
     out.on("error", () => res.destroy());
     out.on("response", (incoming) => {
+      incoming.on("error", () => res.destroy());
       if (upgrade) {
         incoming.destroy();
         res.destroy();
@@ -144,6 +152,7 @@ module.exports = function protect(provider, config) {
           const [name, value] = raw.split(";")[0].split("=");
           if (
             ["usersession", "lobby-id"].includes(name) &&
+            typeof value === "string" &&
             /^[a-zA-Z0-9_-]+$/.test(value)
           )
             seat.gameCookies.set(name, value);
@@ -193,6 +202,7 @@ module.exports = function protect(provider, config) {
       incoming.pipe(res);
     });
     out.on("upgrade", (response, peer, initial) => {
+      out.setTimeout(0);
       if (!upgrade || res.destroyed || authorized(req) !== seat) {
         peer.destroy();
         res.destroy();
@@ -242,7 +252,9 @@ module.exports = function protect(provider, config) {
         return deny();
       const seat = [...seats.values()].find(
         (s) =>
-          s.ticket && s.expiresAt > now() && req.headers["x-seat"] === s.ticket,
+          s.ticket &&
+          s.expiresAt > now() &&
+          safeEqual(req.headers["x-seat"], s.ticket),
       );
       if (!seat) return deny();
       seat.ticket = null;

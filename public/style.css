@@ -71,6 +71,10 @@ header,
   flex-wrap: wrap;
 }
 
+.btn-group {
+  justify-content: flex-start;
+}
+
 header {
   border-bottom: 1px solid var(--border);
   padding-bottom: 12px;
@@ -320,6 +324,10 @@ code {
 /* Workspace & Call-View Layouts */
 .workspace {
   display: block;
+}
+
+.activity-pane {
+  min-width: 0;
 }
 
 .workspace.call-active {
@@ -2016,6 +2024,23 @@ button.hidden-pick-btn:hover:not(:disabled) {
   .c4-preview-row {
     display: none;
   }
+
+  .board.game-reversi .sq.legal-move .flip-hint {
+    opacity: 0.78;
+  }
+}
+
+.external-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 14px;
+  text-align: center;
+}
+
+.external-error p {
+  margin: 0;
 }
 
 /* ---- UNO CARD TABLE ---- */
@@ -2041,6 +2066,7 @@ button.hidden-pick-btn:hover:not(:disabled) {
   color: #fff0be;
   font-size: 0.9rem;
   font-weight: 700;
+  text-align: center;
 }
 
 .opp-seat.is-left {
@@ -2053,8 +2079,8 @@ button.hidden-pick-btn:hover:not(:disabled) {
 }
 
 .badge.uno-badge {
-  background: #d72638;
-  color: #ffe899;
+  background: #c81e2e;
+  color: #ffffff;
   font-weight: 800;
   letter-spacing: 0.04em;
 }
@@ -2082,7 +2108,7 @@ button.hidden-pick-btn:hover:not(:disabled) {
 }
 
 .uno-pill-red {
-  background: #d72638;
+  background: #c81e2e;
   color: #ffffff;
 }
 
@@ -2092,12 +2118,12 @@ button.hidden-pick-btn:hover:not(:disabled) {
 }
 
 .uno-pill-green {
-  background: #16a34a;
+  background: #147238;
   color: #ffffff;
 }
 
 .uno-pill-blue {
-  background: #2563eb;
+  background: #1d4ed8;
   color: #ffffff;
 }
 
@@ -2143,14 +2169,14 @@ button.hidden-pick-btn:hover:not(:disabled) {
 }
 
 button.uno-catch-btn {
-  background: #d72638;
+  background: #c81e2e;
   border-color: #ff99a2;
   color: #ffffff;
   font-weight: 800;
 }
 
 button.uno-catch-btn:hover:not(:disabled) {
-  background: #e6394a;
+  background: #a51624;
   border-color: #ffffff;
 }
 
@@ -2167,14 +2193,14 @@ button.uno-toggle-btn:hover:not(:disabled) {
 }
 
 button.uno-toggle-btn.is-armed {
-  background: #d72638;
+  background: #c81e2e;
   border-color: #f8d45a;
-  color: #fff3c4;
+  color: #ffffff;
   box-shadow: 0 0 0 2px rgba(248, 212, 90, 0.45);
 }
 
 button.uno-toggle-btn.is-armed:hover:not(:disabled) {
-  background: #e6394a;
+  background: #a51624;
   border-color: #ffffff;
 }
 
@@ -2214,13 +2240,13 @@ button.uno-toggle-btn.is-armed:hover:not(:disabled) {
 }
 
 button.uno-choice-red {
-  background: #d72638;
+  background: #c81e2e;
   border-color: #ffb3ba;
   color: #ffffff;
 }
 
 button.uno-choice-red:hover:not(:disabled) {
-  background: #e8384a;
+  background: #a51624;
   border-color: #ffffff;
 }
 
@@ -2236,24 +2262,24 @@ button.uno-choice-yellow:hover:not(:disabled) {
 }
 
 button.uno-choice-green {
-  background: #16a34a;
+  background: #147238;
   border-color: #bbf7d0;
   color: #ffffff;
 }
 
 button.uno-choice-green:hover:not(:disabled) {
-  background: #1eb857;
+  background: #0f5c2c;
   border-color: #ffffff;
 }
 
 button.uno-choice-blue {
-  background: #2563eb;
+  background: #1d4ed8;
   border-color: #bfdbfe;
   color: #ffffff;
 }
 
 button.uno-choice-blue:hover:not(:disabled) {
-  background: #3674f5;
+  background: #1e40af;
   border-color: #ffffff;
 }
 
@@ -2282,23 +2308,23 @@ button.uno-choice-blue:hover:not(:disabled) {
 }
 
 .uno-card.uno-red {
-  background: linear-gradient(155deg, #e63946 0%, #c81e2e 100%);
-  color: #c81e2e;
+  background: linear-gradient(155deg, #c81e2e 0%, #9f1239 100%);
+  color: #b91c1c;
 }
 
 .uno-card.uno-yellow {
   background: linear-gradient(155deg, #facc15 0%, #d99b06 100%);
-  color: #9e6b00;
+  color: #854d0e;
 }
 
 .uno-card.uno-green {
-  background: linear-gradient(155deg, #22c55e 0%, #15803d 100%);
-  color: #15803d;
+  background: linear-gradient(155deg, #15803d 0%, #0f5f2d 100%);
+  color: #14532d;
 }
 
 .uno-card.uno-blue {
-  background: linear-gradient(155deg, #3b82f6 0%, #1d4ed8 100%);
-  color: #1d4ed8;
+  background: linear-gradient(155deg, #1d4ed8 0%, #1e3a8a 100%);
+  color: #1e3a8a;
 }
 
 .uno-card.uno-wild {
@@ -2400,13 +2426,14 @@ button.uno-card.is-playable {
 }
 
 button.uno-card.is-drawn-card {
+  margin-left: 8px;
   box-shadow:
     0 0 0 3px #f8d45a,
     0 10px 20px rgba(0, 0, 0, 0.5);
 }
 
 button.uno-card.is-playable.uno-red:hover:not(:disabled) {
-  background: linear-gradient(155deg, #f04b57 0%, #d42636 100%);
+  background: linear-gradient(155deg, #d72638 0%, #9f1239 100%);
   border-color: #ffffff;
   transform: translateY(-7px);
 }
@@ -2418,13 +2445,13 @@ button.uno-card.is-playable.uno-yellow:hover:not(:disabled) {
 }
 
 button.uno-card.is-playable.uno-green:hover:not(:disabled) {
-  background: linear-gradient(155deg, #4ade80 0%, #16a34a 100%);
+  background: linear-gradient(155deg, #16803d 0%, #0f5f2d 100%);
   border-color: #ffffff;
   transform: translateY(-7px);
 }
 
 button.uno-card.is-playable.uno-blue:hover:not(:disabled) {
-  background: linear-gradient(155deg, #60a5fa 0%, #2563eb 100%);
+  background: linear-gradient(155deg, #2563eb 0%, #1e3a8a 100%);
   border-color: #ffffff;
   transform: translateY(-7px);
 }
@@ -2479,6 +2506,31 @@ body.widget-mode .turn-banner {
   padding: 7px 11px;
   margin-bottom: 10px;
   font-size: 0.9rem;
+}
+
+body.widget-mode .board-frame {
+  width: min(100%, 420px);
+}
+
+body.widget-mode .c4-frame,
+body.widget-mode .c4-base,
+body.widget-mode .c4-preview-row {
+  width: min(100%, 410px);
+}
+
+body.widget-mode .card-table {
+  gap: 11px;
+  padding: 12px;
+}
+
+body.widget-mode .card-center-area {
+  padding: 4px 0;
+  gap: 14px;
+}
+
+body.widget-mode .playing-card,
+body.widget-mode .uno-card {
+  width: clamp(54px, 12vw, 70px);
 }
 
 /* Mobile refinements */
