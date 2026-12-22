@@ -111,3 +111,49 @@ for (const type of ["vtt", "scribbl"])
       assert.equal((await access(b.cookie)).status, 403);
     },
   );
+
+for (const type of ["vtt", "scribbl"])
+  test(
+    type +
+      " allocates concurrent isolated tables and restores stable assignments after reordering",
+    async () => {
+      const extra = ["second", "third"].map((slot, index) => ({
+        slot,
+        port: 3110 + index,
+        url: "https://" + slot + ".test",
+        upstream: "http://" + slot,
+      }));
+      const load = (instances) =>
+        loadProviders(
+          {
+            PROVIDERS: JSON.stringify([
+              { type, url: origin, upstream: "http://primary", instances },
+            ]),
+          },
+          async () => Response.json({ lobbyId: "private" }),
+        ).at(-1);
+      const first = load(extra);
+      const args = { gameId: first.listGames()[0].id };
+      const sessions = await Promise.all(
+        [0, 1, 2].map(() => first.createSession(args)),
+      );
+      assert.equal(new Set(sessions.map((s) => s.externalId)).size, 3);
+      await assert.rejects(first.createSession(args), { status: 409 });
+      const second = load([...extra].reverse());
+      for (const session of sessions) second.restoreSession(session);
+      await assert.rejects(second.createSession(args), { status: 409 });
+      const urls = await Promise.all(
+        sessions.map((session) =>
+          second.issueLaunch({ ...session, userId: "@a:test" }),
+        ),
+      );
+      assert.deepEqual(
+        urls.map((x) => new URL(x.url).origin),
+        [origin, ...extra.map((s) => s.url)],
+      );
+      await second.closeSession(sessions[1]);
+      const next = await second.createSession(args);
+      assert.match(next.externalId, /^second:/);
+      assert.throws(() => load([{ ...extra[0], upstream: "http://primary" }]));
+    },
+  );

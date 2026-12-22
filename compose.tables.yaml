@@ -1,0 +1,37 @@
+# Optional second table per platform. Requires both additional DNS records.
+services:
+  activities:
+    environment:
+      VTT_INSTANCES: '[{"slot":"second","url":"https://vtt2.tonihj77.de","upstream":"http://vtt2:8272","port":3011}]'
+      SCRIBBL_INSTANCES: '[{"slot":"second","url":"https://scribbl2.tonihj77.de","upstream":"http://scribble2:8080","port":3012}]'
+    expose: ["3011", "3012"]
+    depends_on:
+      vtt2:
+        condition: service_started
+      scribble2:
+        condition: service_started
+    labels:
+      - "traefik.http.routers.activities-vtt2.rule=Host(`vtt2.tonihj77.de`)"
+      - traefik.http.routers.activities-vtt2.entrypoints=https
+      - traefik.http.routers.activities-vtt2.tls=true
+      - traefik.http.routers.activities-vtt2.tls.certresolver=letsencrypt
+      - traefik.http.routers.activities-vtt2.service=activities-vtt2
+      - traefik.http.services.activities-vtt2.loadbalancer.server.port=3011
+      - "traefik.http.routers.activities-scribbl2.rule=Host(`scribbl2.tonihj77.de`)"
+      - traefik.http.routers.activities-scribbl2.entrypoints=https
+      - traefik.http.routers.activities-scribbl2.tls=true
+      - traefik.http.routers.activities-scribbl2.tls.certresolver=letsencrypt
+      - traefik.http.routers.activities-scribbl2.service=activities-scribbl2
+      - traefik.http.services.activities-scribbl2.loadbalancer.server.port=3012
+  vtt2:
+    extends:
+      file: compose.coolify.yaml
+      service: vtt
+    volumes:
+      - vtt2-data:/var/www/virtualtabletop/save
+  scribble2:
+    extends:
+      file: compose.coolify.yaml
+      service: scribble
+volumes:
+  vtt2-data:

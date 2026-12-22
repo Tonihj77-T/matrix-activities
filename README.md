@@ -37,7 +37,11 @@ Für lokale GameNest-Module legt `providers/approved.json` die Git-Revision und 
 
 **Umstellung von VTT und Scribble.rs**. Pro Plattform eine eigene HTTPS-Domain an den Activities-Container routen. Für VTT ist das Port 3001, für Scribble.rs Port 3002. Der Reverse Proxy muss WebSockets, Cookies und den Header `X-Seat` durchlassen. Die Domain ohne abschließenden Schrägstrich in `VTT_URL` oder `SCRIBBL_URL` eintragen. Das private HTTP-Ziel im isolierten Containernetz steht in `VTT_UPSTREAM` oder `SCRIBBL_UPSTREAM`, zum Beispiel `http://scribble:8080`. Bei JSON-Konfiguration entsprechen diese Felder `url`, `upstream` und `port`.
 
-Den Spielserver ausschließlich über diesen Zugang bereitstellen. Alte Direktzugänge schließen und bestehende Partien vor der Umstellung beenden. Ohne privates Ziel verweigert der Adapter den Start. Jede Instanz ist für einen aktiven Tisch reserviert. Weitere gleichzeitige Tische benötigen getrennte Instanzen. Nach einem Neustart von Activities den Tisch erneut öffnen. Bei blockierten Drittanbieter-Cookies das Spiel in einem eigenen Tab starten.
+Den Spielserver ausschließlich über diesen Zugang bereitstellen. Alte Direktzugänge schließen und bestehende Partien vor der Umstellung beenden. Ohne privates Ziel verweigert der Adapter den Start. Jede Instanz ist für einen aktiven Tisch reserviert. Weitere gleichzeitige Tische erhalten automatisch die nächste freie Instanz. Nach einem Neustart von Activities den Tisch erneut öffnen. Bei blockierten Drittanbieter-Cookies das Spiel in einem eigenen Tab starten.
+
+Für zwei parallele Tische pro Plattform ergänzt [compose.tables.yaml](compose.tables.yaml) den Coolify-Stack um zwei interne Spielserver, ein separates VTT-Volume und zwei Traefik-Routen. Die zusätzlichen DNS-Namen `vtt2.tonihj77.de` und `scribbl2.tonihj77.de` müssen auf den Proxy zeigen. Die zusammengeführte Konfiguration lässt sich mit `docker compose -f compose.coolify.yaml -f compose.tables.yaml config -q` prüfen.
+
+Alternativ zusätzliche Instanzen per `VTT_INSTANCES` und `SCRIBBL_INSTANCES` konfigurieren (JSON-Arrays in `.env.example`). Jede benötigt einen eindeutigen Namen `slot`, eine HTTPS-Domain, einen eigenen privaten Spielserver und einen freien Gateway-Port. Namen und Zuordnung bei laufenden Tischen beibehalten. Die Reihenfolge darf sich ändern. Der Gateway reserviert belegte Instanzen beim Neustart aus SQLite. Zugangstickets und Cookies werden neu ausgestellt. Ein Neustart des Spielservers selbst kann flüchtige Partien weiterhin beenden.
 
 
 ## Installation mit Docker Compose

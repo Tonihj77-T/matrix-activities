@@ -1,4 +1,5 @@
 // Loads built-in local providers plus configured remote game platforms.
+const pool = require("./pool");
 const protect = require("./access");
 const local = require("./local");
 const createGameNestProvider = require("./gamenest-remote");
@@ -16,6 +17,9 @@ const FACTORIES = {
 function loadProviders(env = {}, request = fetch) {
   const providers = [...local];
   const specs = [];
+  const origins = new Set([env.ORIGIN]),
+    targets = new Set(),
+    ports = new Set([3000]);
 
   if (env.GAMENEST_URL) {
     specs.push({
@@ -33,6 +37,7 @@ function loadProviders(env = {}, request = fetch) {
       id: "virtualtabletop",
       url: env.VTT_URL,
       upstream: env.VTT_UPSTREAM,
+      instances: JSON.parse(env.VTT_INSTANCES || "[]"),
       port: 3001,
       embeddable: env.VTT_EMBEDDABLE !== "false",
     });
@@ -43,6 +48,7 @@ function loadProviders(env = {}, request = fetch) {
       id: "scribbl",
       url: env.SCRIBBL_URL,
       upstream: env.SCRIBBL_UPSTREAM,
+      instances: JSON.parse(env.SCRIBBL_INSTANCES || "[]"),
       port: 3002,
       embeddable: env.SCRIBBL_EMBEDDABLE !== "false",
     });
@@ -67,31 +73,50 @@ function loadProviders(env = {}, request = fetch) {
         "Provider configuration: unknown provider type " + spec?.type,
       );
     if (spec.type === "vtt" || spec.type === "scribbl") {
-      if (
-        spec.url === env.ORIGIN ||
-        providers.some((p) => p.publicOrigin === spec.url)
-      )
-        throw Error("Dedicated public origin required");
-      if (!spec.upstream)
-        throw Error("Private upstream required for " + spec.type);
-      const port = spec.port ?? (spec.type === "vtt" ? 3001 : 3002);
-      if (
-        !Number.isInteger(port) ||
-        port < 1 ||
-        port > 65535 ||
-        providers.some((p) => p.port === port)
-      )
-        throw Error("Invalid or duplicate access port");
-      const internal = (url, options) =>
-        request(spec.upstream + url.slice(spec.url.length), options);
-      providers.push(
-        protect(factory(spec, internal), {
-          ...spec,
-          port,
+      const instances = spec.instances ?? [];
+      if (!Array.isArray(instances) || instances.length > 31)
+        throw Error("Invalid instance list");
+      const names = new Set();
+      const slots = [
+        {
+          slot: "primary",
+          url: spec.url,
+          upstream: spec.upstream,
+          port: spec.port ?? (spec.type === "vtt" ? 3001 : 3002),
+        },
+        ...instances,
+      ].map(({ slot, url, upstream, port }) => {
+        if (
+          typeof slot !== "string" ||
+          !/^[a-z][a-z0-9-]{0,31}$/.test(slot) ||
+          names.has(slot)
+        )
+          throw Error("Invalid or duplicate instance name");
+        if (!url || origins.has(url))
+          throw Error("Dedicated public origin required");
+        if (!upstream || targets.has(upstream))
+          throw Error("Dedicated private upstream required");
+        if (
+          !Number.isInteger(port) ||
+          port < 1 ||
+          port > 65535 ||
+          ports.has(port)
+        )
+          throw Error("Invalid or duplicate access port");
+        names.add(slot);
+        origins.add(url);
+        targets.add(upstream);
+        ports.add(port);
+        const config = { ...spec, slot, url, upstream, port };
+        const internal = (target, options) =>
+          request(upstream + target.slice(url.length), options);
+        return protect(factory(config, internal), {
+          ...config,
           frameOrigin: env.ORIGIN || "",
           clientOrigins: (env.FRAMES || "").split(/\s+/).filter(Boolean),
-        }),
-      );
+        });
+      });
+      providers.push(pool(slots));
     } else providers.push(factory(spec, request));
   }
 

@@ -52,7 +52,7 @@ module.exports = function protect(provider, config) {
   }
   function expire() {
     for (const [user, seat] of seats) if (seat.until <= now()) revoke(user);
-    if (active?.until <= now()) reset();
+    // A seat expires independently. Only closing the table releases its upstream.
   }
   function authorized(req) {
     expire();
@@ -224,12 +224,18 @@ module.exports = function protect(provider, config) {
   return {
     ...provider,
     publicOrigin,
+    slot: config.slot,
     listener,
     port: config.port,
     shutdown() {
       reset();
       clearInterval(timer);
       if (listener.listening) listener.close();
+    },
+    restoreSession({ externalId }) {
+      if (active && active.id !== externalId)
+        throw Error("Conflicting saved table assignments");
+      active = { id: externalId };
     },
     async createSession(args) {
       expire();
@@ -238,10 +244,10 @@ module.exports = function protect(provider, config) {
           status: 409,
           code: "occupied",
         });
-      active = { until: now() + 45000 };
+      active = {};
       try {
         const session = await provider.createSession(args);
-        active = { id: session.externalId, until: now() + 45000 };
+        active = { id: session.externalId };
         return session;
       } catch (e) {
         reset();
@@ -272,11 +278,10 @@ module.exports = function protect(provider, config) {
     },
     async renewParticipants({ externalId, users }) {
       expire();
-      if (!active) active = { id: externalId };
-      if (active.id !== externalId) return;
-      active.until = now() + 45000;
+      if (active?.id !== externalId) return;
+      const until = now() + 45000;
       for (const [user, seat] of seats)
-        if (users.includes(user)) seat.until = active.until;
+        if (users.includes(user)) seat.until = until;
         else revoke(user);
     },
     async revokeParticipant({ externalId, userId }) {

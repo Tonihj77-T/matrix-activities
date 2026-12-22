@@ -620,3 +620,97 @@ test("GameNest upstream separates internal API calls from public launch URL", as
   a.ok(launch.url.startsWith("https://gamenest.example.org/game.html#"));
   a.deepEqual(gn.frameOrigins(), ["https://gamenest.example.org"]);
 });
+
+test("SQLite restart reserves both VTT instances before the first membership refresh", async (t) => {
+  const fs = require("node:fs"),
+    path = require("node:path"),
+    { once } = require("node:events");
+  const dir = fs.mkdtempSync(
+    path.join(require("node:os").tmpdir(), "ma-pool-"),
+  );
+  const settings = {
+    ...env,
+    DB: path.join(dir, "sessions.db"),
+    VTT_URL: "https://first.example.org",
+    VTT_UPSTREAM: "http://first",
+    VTT_INSTANCES: JSON.stringify([
+      {
+        slot: "second",
+        url: "https://second.example.org",
+        upstream: "http://second",
+        port: 3011,
+      },
+    ]),
+  };
+  let server;
+  const mock = async (url) => {
+    if (url.includes("userinfo")) return Response.json({ sub: alice });
+    if (url.includes("/members"))
+      return Response.json({
+        chunk: [alice, bot].map((u) => ({
+          type: "m.room.member",
+          content: { membership: "join" },
+          event_id: "$" + u,
+          state_key: u,
+        })),
+      });
+    return Response.json({});
+  };
+  async function start() {
+    server = gateway(settings, mock, {
+      accessEphemeral: true,
+      seatIntervalMs: 60000,
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    return makePoster(server);
+  }
+  async function stop() {
+    const closed = once(server, "close");
+    server.close();
+    await closed;
+  }
+  t.after(async () => {
+    if (server.listening) await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  let post = await start();
+  const token = (
+    await post("openid", { room, user: alice, access_token: "test" })
+  ).token;
+  const tables = [];
+  for (let i = 0; i < 2; i++) {
+    const { table } = await post("create", { game: "vtt-table" }, token);
+    tables.push(
+      (await post("start", { id: table.id, revision: table.revision }, token))
+        .table,
+    );
+  }
+  await stop();
+  post = await start();
+  const third = (await post("create", { game: "vtt-table" }, token)).table;
+  const occupied = await post(
+    "start",
+    { id: third.id, revision: third.revision },
+    token,
+    409,
+  );
+  a.equal(occupied.error, "occupied");
+  for (const [i, table] of tables.entries()) {
+    const { url } = await post("launch", { id: table.id }, token);
+    a.equal(
+      new URL(url).hostname,
+      ["first.example.org", "second.example.org"][i],
+    );
+  }
+  await post(
+    "close",
+    { id: tables[1].id, revision: tables[1].revision },
+    token,
+  );
+  await post("start", { id: third.id, revision: third.revision }, token);
+  a.equal(
+    new URL((await post("launch", { id: third.id }, token)).url).hostname,
+    "second.example.org",
+  );
+});

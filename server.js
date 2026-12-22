@@ -223,10 +223,34 @@ function gateway(env, request = fetch, options = {}) {
   }
 
   function sweep() {
-    for (const table of ["keys", "sessions"])
-      db.prepare("DELETE FROM " + table + " WHERE expiry<=?").run(Date.now());
+    const now = Date.now();
+    db.prepare("DELETE FROM keys WHERE expiry<=?").run(now);
+    const expired = db
+      .prepare("DELETE FROM sessions WHERE expiry<=? RETURNING data")
+      .all(now);
+    for (const row of expired) {
+      const t = JSON.parse(row.data);
+      if (t.remote?.started)
+        registry
+          .get(t.game)
+          ?.provider.closeSession({
+            sessionId: t.id,
+            externalId: t.remote.externalId,
+          })
+          .catch(() => null);
+    }
   }
   sweep();
+  // Reserve persisted assignments synchronously before any new table can start.
+  // Browser cookies and tickets deliberately remain process-local.
+  for (const row of db
+    .prepare(
+      "SELECT data FROM sessions WHERE json_extract(data,'$.remote.started')=1",
+    )
+    .iterate()) {
+    const t = JSON.parse(row.data);
+    registry.get(t.game)?.provider.restoreSession?.(t.remote);
+  }
 
   const hasDiscoverable = registry.providers.some(
     (p) => typeof p.discoverGames === "function",
@@ -1181,7 +1205,7 @@ function gateway(env, request = fetch, options = {}) {
     }
   });
   server.on("listening", () => {
-    for (const p of providers)
+    for (const p of providers.flatMap((p) => p.slots ?? [p]))
       if (p.listener) {
         check(p.frameOrigins().every((origin) => origin !== ORIGIN));
         p.listener.listen(
