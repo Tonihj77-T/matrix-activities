@@ -292,8 +292,8 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       console.log("Room announcement verified");
     }
     step = "join-and-start";
-    await two.getByText("Beitreten").click();
-    await one.getByText("Starten").click();
+    await two.getByRole("button", { name: "Beitreten", exact: true }).click();
+    await one.getByRole("button", { name: "Starten", exact: true }).click();
     await call?.check("game started");
     for (let n = 0; n < 7; n++) {
       step = "move-" + n;
@@ -315,7 +315,9 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
     await two.getByText("Gewonnen hat " + winnerShort).waitFor();
     await call?.check("game won");
     step = "close-table";
-    await one.getByText("Tisch schließen").click();
+    await one
+      .getByRole("button", { name: "Tisch schließen", exact: true })
+      .click();
     await two.getByText("Spiel auswählen").waitFor();
     await call?.check("table closed");
     console.log(
