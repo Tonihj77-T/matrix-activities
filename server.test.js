@@ -851,3 +851,73 @@ test("requirePlainRoom returns 502 on upstream errors and INVITE_SERVERS rejects
   encBody = { algorithm: "m.megolm.v1.aes-sha2" };
   await post("challenge", { user: alice, room: "!plain:local" }, "", 412);
 });
+
+test("Long-poll /api/v1/wait wakes immediately on move, moderator gets canClose, and spectators see sanitized state", async (t) => {
+  const mod = "@mod:local";
+  const spec = "@spec:local";
+  const users = [alice, bob, mod, spec, bot];
+  const server = gateway(env, async (url) => {
+    if (url.includes("userinfo")) {
+      if (url.endsWith("alice")) return Response.json({ sub: alice });
+      if (url.endsWith("bob")) return Response.json({ sub: bob });
+      if (url.endsWith("mod")) return Response.json({ sub: mod });
+      return Response.json({ sub: spec });
+    }
+    if (url.includes("power_levels")) {
+      return Response.json({ kick: 50, users: { [mod]: 50 } });
+    }
+    return Response.json({
+      chunk: users.map((u) => ({
+        type: "m.room.member",
+        content: { membership: "join" },
+        event_id: "$" + u,
+        state_key: u,
+      })),
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+
+  const tokA = (
+    await post("openid", { user: alice, room, access_token: "alice" })
+  ).token;
+  const tokB = (await post("openid", { user: bob, room, access_token: "bob" }))
+    .token;
+  const tokMod = (
+    await post("openid", { user: mod, room, access_token: "mod" })
+  ).token;
+  const tokSpec = (
+    await post("openid", { user: spec, room, access_token: "spec" })
+  ).token;
+
+  let created = await post("create", { game: "connect4" }, tokA);
+  let table = created.table;
+  table = (await post("join", { id: table.id, revision: table.revision }, tokB))
+    .table;
+  const started = await post(
+    "start",
+    { id: table.id, revision: table.revision },
+    tokA,
+  );
+  table = started.table;
+
+  // Regular spectator cannot close, moderator can close, both get sanitized spectator state
+  const specStatus = await post("status", { id: table.id }, tokSpec);
+  a.equal(specStatus.canClose, false);
+  a.equal(specStatus.table.state.spectator, true);
+  a.deepEqual(specStatus.table.state.legalMoves, []);
+  const modStatus = await post("status", { id: table.id }, tokMod);
+  a.equal(modStatus.canClose, true);
+  a.equal(modStatus.table.state.spectator, true);
+
+  // /api/v1/wait wakes promptly when Alice makes a move
+  const startMs = Date.now();
+  const waitPromise = post("wait", { version: started.roomVersion }, tokB);
+  await new Promise((r) => setTimeout(r, 50));
+  await post("move", { id: table.id, revision: table.revision, col: 3 }, tokA);
+  const wake = await waitPromise;
+  a.equal(wake.changed, true);
+  a.ok(wake.version > started.roomVersion);
+  a.ok(Date.now() - startMs < 2000);
+});

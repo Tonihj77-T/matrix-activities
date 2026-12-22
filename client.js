@@ -86,7 +86,13 @@ let token = sessions.getItem(store),
   rulesOpen = false,
   busy = false,
   polling = false,
+  waitAbort = null,
+  waitTimer = null,
+  waitRunning = false,
   syncSeq = 0,
+  confirmTriggerKey = null,
+  shouldFocusConfirm = false,
+  pendingReturnFocusKey = null,
   last = "",
   lastTurnKey = "",
   activeTableId = null,
@@ -129,7 +135,23 @@ function withSearchRestore(renderFn) {
         end: activeEl.selectionEnd,
       }
     : null;
+  const restoreKey =
+    !restoreSearch &&
+    activeEl &&
+    activeEl !== document.body &&
+    (root.contains(activeEl) || activeEl.id === "lang")
+      ? activeEl.dataset?.focusKey || (activeEl.id === "lang" ? "lang" : null)
+      : null;
   renderFn();
+  if (pendingReturnFocusKey) {
+    const key = pendingReturnFocusKey;
+    pendingReturnFocusKey = null;
+    const target = root.querySelector(`[data-focus-key="${CSS.escape(key)}"]`);
+    if (target && !target.disabled) {
+      target.focus();
+      return;
+    }
+  }
   if (restoreSearch) {
     const box = root.querySelector(".catalog-search");
     if (box) {
@@ -140,6 +162,12 @@ function withSearchRestore(renderFn) {
         // ignore
       }
     }
+  } else if (restoreKey) {
+    const target =
+      restoreKey === "lang"
+        ? $("#lang")
+        : root.querySelector(`[data-focus-key="${CSS.escape(restoreKey)}"]`);
+    if (target && !target.disabled) target.focus();
   }
 }
 
@@ -242,7 +270,8 @@ async function run(fn) {
   }
 }
 
-async function api(action, data = {}) {
+async function api(action, data = {}, signal = null) {
+  const fetchSignal = signal || AbortSignal.timeout(12000);
   const r = await fetch("/api/v1/" + action, {
     method: "POST",
     headers: {
@@ -250,7 +279,7 @@ async function api(action, data = {}) {
       Authorization: "Bearer " + (token || ""),
     },
     body: JSON.stringify(data),
-    signal: AbortSignal.timeout(12000),
+    signal: fetchSignal,
   });
   if (!r.ok) {
     const body = await r.json().catch(() => ({}));
@@ -587,8 +616,20 @@ function reset() {
   pendingSuitCard = null;
   pendingUno = false;
   pendingConfirm = null;
+  confirmTriggerKey = null;
+  shouldFocusConfirm = false;
+  pendingReturnFocusKey = null;
   pendingChallenge = null;
   pendingHandoff = null;
+  if (waitAbort) {
+    waitAbort.abort();
+    waitAbort = null;
+  }
+  if (waitTimer) {
+    clearTimeout(waitTimer);
+    waitTimer = null;
+  }
+  waitRunning = false;
   if (handoffTimer) {
     clearTimeout(handoffTimer);
     handoffTimer = null;
@@ -610,6 +651,7 @@ async function enter(data) {
   pendingChallenge = null;
   sessions.setItem(store, token);
   await sync();
+  scheduleWait();
 }
 
 function renderChallenge() {
@@ -754,7 +796,11 @@ async function sync(
     activeTableId = result.table.id;
   }
 
-  const key = JSON.stringify({ result, inLobby, categoryFilter });
+  const key = JSON.stringify({
+    result: { ...result, roomVersion: undefined },
+    inLobby,
+    categoryFilter,
+  });
   if (last !== key) {
     const prevTable = current?.table;
     const nextTable = result.table;
@@ -790,9 +836,11 @@ async function sync(
       lastTurnKey = nextTurnKey;
     }
     if (pendingConfirm) {
-      const isHostNext = nextTable
-        ? (nextTable.host || nextTable.players[0]) === result.user
-        : false;
+      const canCloseNext =
+        result.canClose ??
+        (nextTable
+          ? (nextTable.host || nextTable.players[0]) === result.user
+          : false);
       const isActiveNext = nextTable
         ? nextTable.players.includes(result.user) &&
           !(nextTable.left || []).includes(result.user)
@@ -802,22 +850,25 @@ async function sync(
         nextTable.id !== prevTable?.id ||
         (pendingConfirm.id === "announce" &&
           (nextTable.started || !result.canAnnounce)) ||
-        (pendingConfirm.id === "close" && !isHostNext) ||
+        (pendingConfirm.id === "close" && !canCloseNext) ||
         (pendingConfirm.id === "leave" && !isActiveNext)
       ) {
         pendingConfirm = null;
+        confirmTriggerKey = null;
       }
     }
     if (!nextTable || nextTable.id !== prevTable?.id) {
       rulesOpen = false;
     }
-    // Preserve search box focus & cursor when a background poll updates the lobby
+    // Preserve focus & search cursor when a background update refreshes the view
     current = result;
     last = key;
     withSearchRestore(() => {
       updateCallPane();
       draw();
     });
+  } else if (current) {
+    current.roomVersion = result.roomVersion;
   }
 }
 
@@ -1085,19 +1136,20 @@ function draw() {
         );
         sub.title = item.host;
         const actions = el("div", "", card, "btn-group");
-        btn(
+        const openBtn = btn(
           item.joined ? T("Öffnen", "Open") : T("Ansehen", "View"),
           () => sync("status", { id: item.id }),
           actions,
           item.joined ? "primary compact" : "compact",
         );
+        openBtn.dataset.focusKey = "table-open-" + item.id;
         if (
           !item.joined &&
           (!item.started ||
             (itemMeta?.kind === "remote" && itemMeta?.lateJoin)) &&
           (!itemMeta || item.players.length < itemMeta.max)
         ) {
-          btn(
+          const joinBtn = btn(
             T("Beitreten", "Join"),
             () =>
               sync("join", {
@@ -1107,6 +1159,7 @@ function draw() {
             actions,
             "primary compact",
           );
+          joinBtn.dataset.focusKey = "table-join-" + item.id;
         }
       }
     }
@@ -1125,11 +1178,16 @@ function draw() {
           "compact" + (categoryFilter === c ? " active" : ""),
         );
         fb.type = "button";
+        fb.dataset.focusKey = "filter-" + c;
         fb.setAttribute("aria-pressed", String(categoryFilter === c));
         fb.onclick = () => {
           categoryFilter = c;
-          last = JSON.stringify({ result: current, inLobby, categoryFilter });
-          draw();
+          last = JSON.stringify({
+            result: { ...current, roomVersion: undefined },
+            inLobby,
+            categoryFilter,
+          });
+          withSearchRestore(draw);
         };
       }
     }
@@ -1152,6 +1210,7 @@ function draw() {
         grid,
         "game-card",
       );
+      b.dataset.focusKey = "game-" + g.id;
       b.dataset.search = [g.id, g.title.de, g.title.en, g.provider]
         .join(" ")
         .toLowerCase();
@@ -1213,13 +1272,14 @@ function draw() {
     const iconBox = el("span", "", titleGroup, "game-icon-box");
     iconBox.append(gameIconSvg(t.game, meta.category));
     el("h1", T(title.de, title.en), titleGroup);
-    btn(
+    const backBtn = btn(
       T("Zur Lobby", "Back to lobby") +
         (tables.length > 1 ? " (" + tables.length + ")" : ""),
       () => sync("status", { lobby: true }),
       topRow,
       "compact",
     );
+    backBtn.dataset.focusKey = "back-to-lobby";
 
     // Seat cards strip
     const seats = el("div", "", root, "seats-strip");
@@ -1259,7 +1319,17 @@ function draw() {
         el("span", String(s.scores[j]), chip, "badge count-badge");
     });
 
-    const askConfirm = (id, message, confirmLabel, danger, onConfirm) => {
+    const canClose = Boolean(current.canClose ?? isHost);
+    const askConfirm = (
+      id,
+      message,
+      confirmLabel,
+      danger,
+      onConfirm,
+      triggerKey = null,
+    ) => {
+      confirmTriggerKey = triggerKey;
+      shouldFocusConfirm = true;
       pendingConfirm = { id, message, confirmLabel, danger, onConfirm };
       draw();
     };
@@ -1276,7 +1346,13 @@ function draw() {
         clearExternalStage();
         el("p", T("Externe Partie läuft.", "External activity is live."));
         if (lateJoin && t.players.length < max) {
-          btn(T("Beitreten", "Join"), () => sync("join"), root, "primary");
+          const joinExt = btn(
+            T("Beitreten", "Join"),
+            () => sync("join"),
+            root,
+            "primary",
+          );
+          joinExt.dataset.focusKey = "table-join";
         }
       }
     } else if (!s) {
@@ -1301,12 +1377,26 @@ function draw() {
         "waiting-status",
       );
       const waitActions = el("div", "", waitBox, "btn-group");
-      if (i < 0 && !t.started && t.players.length < max)
-        btn(T("Beitreten", "Join"), () => sync("join"), waitActions, "primary");
-      if (isHost && !t.started && t.players.length >= min)
-        btn(T("Starten", "Start"), () => sync("start"), waitActions, "primary");
-      if (current.canAnnounce)
-        btn(
+      if (i < 0 && !t.started && t.players.length < max) {
+        const joinBtn = btn(
+          T("Beitreten", "Join"),
+          () => sync("join"),
+          waitActions,
+          "primary",
+        );
+        joinBtn.dataset.focusKey = "table-join";
+      }
+      if (isHost && !t.started && t.players.length >= min) {
+        const startBtn = btn(
+          T("Starten", "Start"),
+          () => sync("start"),
+          waitActions,
+          "primary",
+        );
+        startBtn.dataset.focusKey = "table-start";
+      }
+      if (current.canAnnounce) {
+        const annBtn = btn(
           T("Im Raum ankündigen", "Announce in room"),
           () =>
             askConfirm(
@@ -1336,15 +1426,23 @@ function draw() {
                   else throw e;
                 }
               },
+              "table-announce",
             ),
           waitActions,
         );
+        annBtn.dataset.focusKey = "table-announce";
+      }
       if (activeSeat) {
         addCopyRoomLinkBtn(waitActions);
       }
     } else {
       clearExternalStage();
-      const turn = activeSeat && s.currentPlayer === i && s.winner === null;
+      const isSpectator = Boolean(s.spectator);
+      const turn =
+        !isSpectator &&
+        activeSeat &&
+        s.currentPlayer === i &&
+        s.winner === null;
       const finished = s.winner !== null;
       const vulnPlayer =
         Number.isInteger(s.unoVulnerable) &&
@@ -1353,6 +1451,7 @@ function draw() {
           ? t.players[s.unoVulnerable]
           : null;
       const catchReady = Boolean(
+        !isSpectator &&
         activeSeat &&
         !finished &&
         renderer === "uno" &&
@@ -1387,13 +1486,23 @@ function draw() {
           ? "• UNO! - Matrix Activities"
           : "Matrix Activities";
       el("strong", statusText, banner);
-      if (finished && activeSeat && kind === "local" && activeCount >= min) {
-        btn(
+      if (isSpectator) {
+        el("span", T("Zuschauermodus", "Spectator mode"), banner, "badge");
+      }
+      if (
+        !isSpectator &&
+        finished &&
+        activeSeat &&
+        kind === "local" &&
+        activeCount >= min
+      ) {
+        const rematchBtn = btn(
           T("Nochmal spielen", "Play again"),
           () => sync("rematch"),
           banner,
           "primary compact",
         );
+        rematchBtn.dataset.focusKey = "table-rematch";
       }
 
       const defaultFlipped =
@@ -1418,22 +1527,22 @@ function draw() {
         selected,
         setSelected: (next) => {
           selected = next;
-          draw();
+          withSearchRestore(draw);
         },
         pendingPromotion,
         setPendingPromotion: (next) => {
           pendingPromotion = next;
-          draw();
+          withSearchRestore(draw);
         },
         pendingSuitCard,
         setPendingSuitCard: (next) => {
           pendingSuitCard = next;
-          draw();
+          withSearchRestore(draw);
         },
         pendingUno,
         setPendingUno: (next) => {
           pendingUno = Boolean(next);
-          draw();
+          withSearchRestore(draw);
         },
         rulesOpen,
         setRulesOpen: (next) => {
@@ -1442,7 +1551,7 @@ function draw() {
         flipped,
         toggleFlip: () => {
           flipOverrides.set(t.id, !flipped);
-          draw();
+          withSearchRestore(draw);
         },
         T,
         de,
@@ -1459,31 +1568,40 @@ function draw() {
       el("span", msgText, bar, "confirm-msg");
       const actions = el("div", "", bar, "btn-group");
       const handler = pendingConfirm.onConfirm;
-      btn(
+      const confirmBtn = btn(
         T(pendingConfirm.confirmLabel[0], pendingConfirm.confirmLabel[1]),
         async () => {
           pendingConfirm = null;
+          confirmTriggerKey = null;
           draw();
           await handler();
         },
         actions,
         pendingConfirm.danger ? "danger-btn compact" : "primary compact",
       );
-      btn(
+      confirmBtn.dataset.focusKey = "confirm-accept";
+      const cancelBtn = btn(
         T("Abbrechen", "Cancel"),
         () => {
           pendingConfirm = null;
-          draw();
+          pendingReturnFocusKey = confirmTriggerKey;
+          confirmTriggerKey = null;
+          withSearchRestore(draw);
         },
         actions,
         "ghost-btn compact",
       );
+      cancelBtn.dataset.focusKey = "confirm-cancel";
+      if (shouldFocusConfirm) {
+        shouldFocusConfirm = false;
+        (pendingConfirm.danger ? cancelBtn : confirmBtn).focus();
+      }
     }
 
     const ctrlRow = el("div", "", root, "table-controls");
     const isLive = Boolean((s && s.winner === null) || t.remote?.started);
     if (activeSeat) {
-      btn(
+      const leaveBtn = btn(
         T("Verlassen", "Leave"),
         () => {
           if (!isLive) return sync("leave");
@@ -1498,16 +1616,22 @@ function draw() {
                 "Tisch verlassen? Andere Teilnehmer können weiterspielen.",
                 "Leave this table? Other participants can continue playing.",
               ];
-          askConfirm("leave", msg, ["Jetzt verlassen", "Leave now"], true, () =>
-            sync("leave"),
+          askConfirm(
+            "leave",
+            msg,
+            ["Jetzt verlassen", "Leave now"],
+            true,
+            () => sync("leave"),
+            "table-leave",
           );
         },
         ctrlRow,
         "ghost-btn",
       );
+      leaveBtn.dataset.focusKey = "table-leave";
     }
-    if (isHost) {
-      btn(
+    if (canClose) {
+      const closeBtn = btn(
         T("Tisch schließen", "Close table"),
         () => {
           if (!isLive) return sync("close");
@@ -1520,11 +1644,13 @@ function draw() {
             ["Tisch schließen", "Close table"],
             true,
             () => sync("close"),
+            "table-close",
           );
         },
         ctrlRow,
         "danger-btn",
       );
+      closeBtn.dataset.focusKey = "table-close";
     }
   }
 }
@@ -1554,14 +1680,6 @@ if (window.parent !== window && params.get("widgetId")) {
   widget.start();
 }
 
-if (location.hash) {
-  const code = location.hash.slice(1);
-  history.replaceState(null, "", location.pathname + location.search);
-  login();
-  run(async () => enter(await api("redeem", { code })));
-} else if (token) run(() => sync());
-else login();
-
 async function pollNow() {
   if (!token || document.hidden || busy || polling) return;
   polling = true;
@@ -1574,25 +1692,110 @@ async function pollNow() {
   }
 }
 
+function scheduleWait(delayMs = 0) {
+  if (waitTimer) {
+    clearTimeout(waitTimer);
+    waitTimer = null;
+  }
+  if (!token || document.hidden || waitRunning) return;
+  waitTimer = setTimeout(() => {
+    waitTimer = null;
+    void runWaitLoop();
+  }, delayMs);
+}
+
+async function runWaitLoop() {
+  if (!token || document.hidden || waitRunning) return;
+  waitRunning = true;
+  const epoch = sessionEpoch;
+  let retryDelay = 0;
+  try {
+    while (token && !document.hidden && epoch === sessionEpoch) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 11000);
+      waitAbort = controller;
+      try {
+        const version = Number.isInteger(current?.roomVersion)
+          ? current.roomVersion
+          : -1;
+        const res = await api("wait", { version }, controller.signal);
+        clearTimeout(timeout);
+        if (epoch !== sessionEpoch || !token || document.hidden) break;
+        if (busy || polling) {
+          await new Promise((r) => setTimeout(r, 150));
+        } else {
+          await pollNow();
+          if (res?.changed && current?.roomVersion === version) {
+            await new Promise((r) => setTimeout(r, 150));
+          }
+        }
+        retryDelay = 0;
+      } catch (e) {
+        clearTimeout(timeout);
+        if (epoch !== sessionEpoch || !token || document.hidden) break;
+        if (e.status === 401 || (e.status === 403 && e.auth)) {
+          reset();
+          break;
+        }
+        if (e?.name === "AbortError") break;
+        await pollNow();
+        retryDelay = 2500;
+        break;
+      } finally {
+        if (waitAbort === controller) waitAbort = null;
+      }
+    }
+  } finally {
+    if (epoch === sessionEpoch) waitRunning = false;
+    if (token && !document.hidden && epoch === sessionEpoch && retryDelay > 0) {
+      scheduleWait(retryDelay);
+    }
+  }
+}
+
+if (location.hash) {
+  const code = location.hash.slice(1);
+  history.replaceState(null, "", location.pathname + location.search);
+  login();
+  run(async () => enter(await api("redeem", { code })));
+} else if (token) {
+  run(async () => {
+    await sync();
+    scheduleWait();
+  });
+} else login();
+
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || !current) return;
   if (pendingConfirm) {
     pendingConfirm = null;
-    draw();
+    pendingReturnFocusKey = confirmTriggerKey;
+    confirmTriggerKey = null;
+    withSearchRestore(draw);
   } else if (pendingPromotion) {
     pendingPromotion = null;
-    draw();
+    withSearchRestore(draw);
   } else if (pendingSuitCard) {
     pendingSuitCard = null;
-    draw();
+    withSearchRestore(draw);
   } else if (selected) {
     selected = null;
-    draw();
+    withSearchRestore(draw);
   }
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) void pollNow();
+  if (document.hidden) {
+    if (waitAbort) {
+      waitAbort.abort();
+      waitAbort = null;
+    }
+    if (waitTimer) {
+      clearTimeout(waitTimer);
+      waitTimer = null;
+    }
+  } else {
+    void pollNow();
+    scheduleWait(200);
+  }
 });
-
-setInterval(pollNow, 2500);

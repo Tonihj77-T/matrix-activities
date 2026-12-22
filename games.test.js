@@ -673,3 +673,232 @@ test("UNO rejects invalid catchUno requests and preserves fairness when players 
   a.equal(w4.state.currentPlayer, 1);
   a.equal(w4.state.lastEvent.type, "wild4-cancelled");
 });
+
+test("UNO mixed payload, Wild+4 target leave re-route, empty-deck leave resolution, opening Wild leave, and win-play target", () => {
+  const uno = require("./providers/builtin/uno");
+
+  // Mixed payload rejected inside handleMove directly as well
+  const mx = uno.createState();
+  mx.discardPile = [{ id: "top", color: "red", value: "1" }];
+  mx.currentColor = "red";
+  mx.hands = [
+    [{ id: "a1", color: "red", value: "2" }],
+    [{ id: "b1", color: "blue", value: "3" }],
+  ];
+  mx.handSizes = [1, 1];
+  mx.unoCalled = [false, false];
+  mx.unoVulnerable = 0;
+  a.equal(
+    uno.handleMove({ catchUno: true, cardId: "b1" }, mx, 1),
+    "Ambiguous move",
+  );
+
+  // Wild+4 target leaves in 3p game -> challenge re-routes to next active player
+  let wt = act(null, "a", { action: "create", game: "uno" });
+  wt = act(wt, "b", { id: wt.id, revision: wt.revision, action: "join" });
+  wt = act(wt, "c", { id: wt.id, revision: wt.revision, action: "join" });
+  wt = act(wt, "a", { id: wt.id, revision: wt.revision, action: "start" });
+  wt.state.phase = "play";
+  wt.state.direction = 1;
+  wt.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  wt.state.currentColor = "red";
+  wt.state.hands = [
+    [
+      { id: "a1", color: "wild", value: "wild4" },
+      { id: "a2", color: "blue", value: "9" },
+    ],
+    [{ id: "b1", color: "green", value: "4" }],
+    [{ id: "c1", color: "yellow", value: "5" }],
+  ];
+  wt.state.handSizes = [2, 1, 1];
+  wt.state.currentPlayer = 0;
+  wt = act(wt, "a", {
+    id: wt.id,
+    revision: wt.revision,
+    action: "move",
+    cardId: "a1",
+    color: "yellow",
+  });
+  a.equal(wt.state.phase, "challenge-wild4");
+  a.equal(wt.state.pendingWild4.target, 1);
+  wt = act(wt, "b", { id: wt.id, revision: wt.revision, action: "leave" });
+  a.equal(wt.state.phase, "challenge-wild4");
+  a.equal(wt.state.pendingWild4.target, 2);
+  a.equal(wt.state.currentPlayer, 2);
+
+  // Empty-deck passes re-checked when remaining player leaves
+  let ep = act(null, "a", { action: "create", game: "uno" });
+  ep = act(ep, "b", { id: ep.id, revision: ep.revision, action: "join" });
+  ep = act(ep, "c", { id: ep.id, revision: ep.revision, action: "join" });
+  ep = act(ep, "a", { id: ep.id, revision: ep.revision, action: "start" });
+  ep.state.phase = "play";
+  ep.state.drawPile = [];
+  ep.state.discardPile = [{ id: "top", color: "red", value: "5" }];
+  ep.state.currentColor = "red";
+  ep.state.hands = [
+    [{ id: "a1", color: "blue", value: "9" }],
+    [{ id: "b1", color: "green", value: "2" }],
+    [{ id: "c1", color: "yellow", value: "8" }],
+  ];
+  ep.state.handSizes = [1, 1, 1];
+  ep.state.consecutiveEmptyPasses = 0;
+  ep.state.currentPlayer = 0;
+  ep = act(ep, "a", {
+    id: ep.id,
+    revision: ep.revision,
+    action: "move",
+    pass: true,
+  });
+  ep = act(ep, "b", {
+    id: ep.id,
+    revision: ep.revision,
+    action: "move",
+    pass: true,
+  });
+  a.equal(ep.state.winner, null);
+  ep = act(ep, "c", { id: ep.id, revision: ep.revision, action: "leave" });
+  a.equal(ep.state.winner, 1);
+  a.equal(ep.state.lastEvent.type, "win-empty");
+
+  // Opening Wild seat-0 leave preserves choose-initial-color for seat 1
+  let ow = act(null, "a", { action: "create", game: "uno" });
+  ow = act(ow, "b", { id: ow.id, revision: ow.revision, action: "join" });
+  ow = act(ow, "c", { id: ow.id, revision: ow.revision, action: "join" });
+  ow = act(ow, "a", { id: ow.id, revision: ow.revision, action: "start" });
+  ow.state.phase = "choose-initial-color";
+  ow.state.currentColor = null;
+  ow.state.currentPlayer = 0;
+  ow.state.discardPile = [{ id: "s0", color: "wild", value: "wild" }];
+  ow = act(ow, "a", { id: ow.id, revision: ow.revision, action: "leave" });
+  a.equal(ow.state.phase, "choose-initial-color");
+  a.equal(ow.state.currentPlayer, 1);
+  a.equal(view(ow, "b").state.legalActions.initialColorChoices.length, 4);
+
+  // win-play includes target when winning with +2 or +4
+  const wp = uno.createState();
+  wp.drawPile = [
+    { id: "d1", color: "blue", value: "4" },
+    { id: "d2", color: "green", value: "5" },
+  ];
+  wp.discardPile = [{ id: "top", color: "red", value: "1" }];
+  wp.currentColor = "red";
+  wp.hands = [
+    [{ id: "a1", color: "red", value: "draw2" }],
+    [{ id: "b1", color: "yellow", value: "3" }],
+  ];
+  wp.handSizes = [1, 1];
+  wp.unoCalled = [true, true];
+  a.equal(uno.handleMove({ cardId: "a1" }, wp, 0), null);
+  a.equal(wp.lastEvent.type, "win-play");
+  a.equal(wp.lastEvent.target, 1);
+  a.equal(wp.lastEvent.count, 2);
+});
+
+test("3-player Crazy Eights and Old Maid leave resilience and message masking", () => {
+  // Crazy Eights 3-player leave skips abandoned seat cleanly
+  let e8 = act(null, "a", { action: "create", game: "eights" });
+  e8 = act(e8, "b", { id: e8.id, revision: e8.revision, action: "join" });
+  e8 = act(e8, "c", { id: e8.id, revision: e8.revision, action: "join" });
+  e8 = act(e8, "a", { id: e8.id, revision: e8.revision, action: "start" });
+  const leaver = e8.players[e8.state.currentPlayer];
+  const leaverIdx = e8.state.currentPlayer;
+  e8 = act(e8, leaver, { id: e8.id, revision: e8.revision, action: "leave" });
+  a.equal(e8.state.winner, null);
+  a.notEqual(e8.state.currentPlayer, leaverIdx);
+  a.throws(() =>
+    act(e8, leaver, {
+      id: e8.id,
+      revision: e8.revision,
+      action: "move",
+      draw: true,
+    }),
+  );
+  const nextUser = e8.players[e8.state.currentPlayer];
+  const nextView = view(e8, nextUser).state;
+  const opt = nextView.legalActions.playOptions[0];
+  const suit = nextView.legalActions.initialSuitChoices[0];
+  e8 = act(e8, nextUser, {
+    id: e8.id,
+    revision: e8.revision,
+    action: "move",
+    ...(suit
+      ? { suit }
+      : opt
+        ? { cardId: opt.cardId, suit: opt.calledSuits[0] }
+        : { draw: true }),
+  });
+  a.notEqual(e8.state.currentPlayer, leaverIdx);
+
+  // Old Maid 3-player leave redistributes cards, masks 3rd-party messages, and removes emoji
+  let om = act(null, "a", { action: "create", game: "oldmaid" });
+  om = act(om, "b", { id: om.id, revision: om.revision, action: "join" });
+  om = act(om, "c", { id: om.id, revision: om.revision, action: "join" });
+  om = act(om, "a", { id: om.id, revision: om.revision, action: "start" });
+  om.state.hands = [
+    [
+      { rank: "2", suit: "s", id: "2s" },
+      { rank: "Joker", suit: "", id: "J1" },
+    ],
+    [
+      { rank: "3", suit: "h", id: "3h" },
+      { rank: "4", suit: "c", id: "4c" },
+    ],
+    [
+      { rank: "2", suit: "d", id: "2d" },
+      { rank: "3", suit: "s", id: "3s" },
+    ],
+  ];
+  om.state.handSizes = [2, 2, 2];
+  om.state.currentPlayer = 0;
+  om.state.messages = [];
+  om = act(om, "a", {
+    id: om.id,
+    revision: om.revision,
+    action: "move",
+    cardIndex: 0,
+  });
+  const cView = view(om, "c").state;
+  const drawMsg = cView.messages.find((m) => m.kind === "draw");
+  a.ok(drawMsg);
+  a.equal(drawMsg.cardDrawn, null);
+  a.equal(
+    om.state.messages.some((m) => String(m.text || "").includes("\u2705")),
+    false,
+  );
+  // Active seat c leaves -> Joker remains with active players, no ghost draw
+  om = act(om, "c", { id: om.id, revision: om.revision, action: "leave" });
+  const remainingCards = [...om.state.hands[0], ...om.state.hands[1]];
+  if (om.state.winner === null) {
+    a.ok(remainingCards.some((c) => c.rank === "Joker"));
+    a.notEqual(om.state.currentPlayer, 2);
+  }
+  a.equal(om.state.hands[2].length, 0);
+});
+
+test("spectatorView exposes public state with zero private leaks while default view stays hidden", () => {
+  for (const game of ["connect4", "chess", "uno", "eights", "oldmaid"]) {
+    let t = act(null, "a", { action: "create", game });
+    t = act(t, "b", { id: t.id, revision: t.revision, action: "join" });
+    t = act(t, "a", { id: t.id, revision: t.revision, action: "start" });
+    a.equal(view(t, "x").state, undefined);
+    const spec = view(t, "x", { allowSpectator: true }).state;
+    a.equal(spec.spectator, true);
+    if (game === "uno") {
+      a.deepEqual(spec.hand, []);
+      a.equal(spec.drawnCardId, null);
+      a.equal(spec.legalActions.canDraw, false);
+      a.deepEqual(spec.legalActions.playOptions, []);
+    } else if (game === "eights") {
+      a.deepEqual(spec.hand, []);
+      a.equal(spec.legalActions.canDraw, false);
+      a.deepEqual(spec.legalActions.playOptions, []);
+    } else if (game === "oldmaid") {
+      a.deepEqual(spec.hand, []);
+      a.equal(spec.target, -1);
+      a.ok(spec.messages.every((m) => m.cardDrawn === null));
+    } else {
+      a.ok(Array.isArray(spec.board));
+      a.deepEqual(spec.legalMoves, []);
+    }
+  }
+});

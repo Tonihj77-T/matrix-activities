@@ -430,6 +430,24 @@ function gateway(env, request = fetch, options = {}) {
   let healthCache = { time: 0, data: null };
   let lastRefreshTime = 0;
 
+  const roomVersions = new Map();
+  const roomWaiters = new Map();
+  const sessionWaiters = new Map();
+  const modCache = new Map();
+
+  function getRoomVersion(room) {
+    return roomVersions.get(room) || 0;
+  }
+
+  function notifyRoom(room) {
+    const next = getRoomVersion(room) + 1;
+    setBounded(roomVersions, room, next);
+    const waiters = roomWaiters.get(room);
+    if (!waiters || waiters.size === 0) return;
+    roomWaiters.delete(room);
+    for (const finish of [...waiters]) finish(true);
+  }
+
   function announced(room, id) {
     return !!db
       .prepare("SELECT 1 FROM keys WHERE k=? AND kind='notice' AND expiry>?")
@@ -514,6 +532,7 @@ function gateway(env, request = fetch, options = {}) {
           .prepare("DELETE FROM sessions WHERE id=? AND room=? AND revision=?")
           .run(t.id, room, beforeRev);
         if (del.changes === 1) {
+          notifyRoom(room);
           if (t.remote?.started) {
             const adapter = registry.get(t.game);
             adapter?.provider
@@ -543,6 +562,7 @@ function gateway(env, request = fetch, options = {}) {
             beforeRev,
           );
         if (res.changes === 1) {
+          notifyRoom(room);
           if (t.remote?.started) {
             const adapter = registry.get(t.game);
             for (const u of beforePlayers) {
@@ -569,17 +589,24 @@ function gateway(env, request = fetch, options = {}) {
     return alive;
   }
 
-  async function isModerator(room, user) {
+  async function isModerator(room, user, fresh = false) {
+    const cacheKey = room + "\0" + user;
+    const cached = modCache.get(cacheKey);
+    if (!fresh && cached && Date.now() - cached.time < 10000) return cached.val;
     try {
       const res = await request(roomUrl(room) + "/state/m.room.power_levels", {
         headers: { Authorization: "Bearer " + BOT_TOKEN },
         redirect: "error",
         signal: AbortSignal.timeout(5000),
       });
-      if (res.status === 404) return false;
-      if (!res.ok) return false;
+      if (!res.ok) {
+        await res.body?.cancel?.().catch(() => null);
+        return false;
+      }
       const p = await res.json();
-      return (p.users?.[user] ?? p.users_default ?? 0) >= (p.kick ?? 50);
+      const val = (p.users?.[user] ?? p.users_default ?? 0) >= (p.kick ?? 50);
+      setBounded(modCache, cacheKey, { time: Date.now(), val });
+      return val;
     } catch {
       return false;
     }
@@ -686,13 +713,14 @@ function gateway(env, request = fetch, options = {}) {
         Date.now() + 60000,
       );
       issue("notice", {}, 86400, "notice:" + room + ":" + t.id);
+      notifyRoom(room);
       return {};
     } finally {
       pending.delete(room);
     }
   }
 
-  async function api(action, b, key) {
+  async function api(action, b, key, res = null) {
     if (action === "openid" || action === "challenge") {
       const { room, user } = b;
       check(
@@ -777,14 +805,57 @@ function gateway(env, request = fetch, options = {}) {
       { user, room, join } = data;
     if (action === "logout") {
       lookup("session", key, true);
+      const prev = sessionWaiters.get(hash(key));
+      if (prev) prev(false);
       return {};
     }
 
-    const m = await members(room, action !== "status");
+    const m = await members(room, action !== "status" && action !== "wait");
     lookup("session", key);
     if (m.get(user) !== join) {
       reconcileRoom(room, m);
       authFail(403);
+    }
+
+    if (action === "wait") {
+      const clientVer = Number.isInteger(b.version) ? b.version : -1;
+      const currentVer = getRoomVersion(room);
+      if (stopped || clientVer !== currentVer) {
+        return { changed: clientVer !== currentVer, version: currentVer };
+      }
+      const sessKey = hash(key);
+      const prevWaiter = sessionWaiters.get(sessKey);
+      if (prevWaiter) prevWaiter(false);
+      return new Promise((resolve) => {
+        let done = false;
+        let waitTimer = null;
+        const onClose = () => finish(false);
+        const finish = (changed) => {
+          if (done) return;
+          done = true;
+          if (waitTimer) clearTimeout(waitTimer);
+          res?.off?.("close", onClose);
+          const set = roomWaiters.get(room);
+          if (set) {
+            set.delete(finish);
+            if (set.size === 0) roomWaiters.delete(room);
+          }
+          if (sessionWaiters.get(sessKey) === finish) {
+            sessionWaiters.delete(sessKey);
+          }
+          resolve({ changed, version: getRoomVersion(room) });
+        };
+        waitTimer = setTimeout(() => finish(false), 8000);
+        waitTimer.unref();
+        let set = roomWaiters.get(room);
+        if (!set) {
+          set = new Set();
+          roomWaiters.set(room, set);
+        }
+        set.add(finish);
+        sessionWaiters.set(sessKey, finish);
+        res?.once?.("close", onClose);
+      });
     }
 
     if (action === "handoff")
@@ -850,6 +921,7 @@ function gateway(env, request = fetch, options = {}) {
       insertSession(room, created);
       roomSessions = [...roomSessions, created];
       selected = created;
+      notifyRoom(room);
     } else if (action !== "status") {
       check(selected, 409);
       let moderator = false;
@@ -857,7 +929,7 @@ function gateway(env, request = fetch, options = {}) {
         action === "close" &&
         (selected.host || selected.players[0]) !== user
       ) {
-        moderator = await isModerator(room, user);
+        moderator = await isModerator(room, user, true);
       }
 
       const adapter = registry.get(selected.game);
@@ -927,6 +999,7 @@ function gateway(env, request = fetch, options = {}) {
         }
         roomSessions = roomSessions.map((s) => (s.id === next.id ? next : s));
         selected = next;
+        notifyRoom(room);
         if (action === "leave" && prevRemote?.started) {
           adapter.provider
             .revokeParticipant({
@@ -939,6 +1012,7 @@ function gateway(env, request = fetch, options = {}) {
       } else {
         deleteSession(room, selected.id, expectedRev);
         roomSessions = roomSessions.filter((s) => s.id !== selected.id);
+        notifyRoom(room);
         if (prevRemote?.started) {
           adapter.provider
             .closeSession({
@@ -958,14 +1032,19 @@ function gateway(env, request = fetch, options = {}) {
     }
 
     const host = selected ? selected.host || selected.players[0] : null;
+    const canClose = Boolean(
+      selected && (host === user || (await isModerator(room, user))),
+    );
     const rtc = await getRtcStatus(room);
     return {
       user,
       room,
+      roomVersion: getRoomVersion(room),
       catalog: games.catalog,
       tables: roomSessions.map((s) => summary(s, user)),
-      table: view(selected, user),
+      table: view(selected, user, { allowSpectator: true }),
       rtc,
+      canClose,
       canAnnounce: !!(
         notices &&
         selected &&
@@ -1385,10 +1464,13 @@ function gateway(env, request = fetch, options = {}) {
         check(false);
       }
       check(b && typeof b === "object");
-      const result = await api(action, b, key);
+      if (action === "wait") res.setHeader("X-Accel-Buffering", "no");
+      const result = await api(action, b, key, res);
+      if (res.writableEnded || res.destroyed) return;
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify(result));
     } catch (e) {
+      if (res.writableEnded || res.destroyed) return;
       res.writeHead(e.status || 503, { "Content-Type": "application/json" });
       res.end(
         e.auth
@@ -1426,6 +1508,11 @@ function gateway(env, request = fetch, options = {}) {
   server.on("close", () => {
     for (const p of providers) p.shutdown?.();
     stopped = true;
+    for (const waiters of roomWaiters.values()) {
+      for (const finish of [...waiters]) finish(false);
+    }
+    roomWaiters.clear();
+    sessionWaiters.clear();
     clearInterval(accessTimer);
     clearInterval(timer);
     if (inviteTimer) clearInterval(inviteTimer);
