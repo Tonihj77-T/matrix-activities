@@ -2018,6 +2018,439 @@ button.hidden-pick-btn:hover:not(:disabled) {
   }
 }
 
+/* ---- UNO CARD TABLE ---- */
+.uno-event-bar {
+  align-self: center;
+  max-width: 100%;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(8, 22, 19, 0.72);
+  border: 1px solid rgba(121, 226, 195, 0.35);
+  color: #e4fff6;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.uno-score-banner {
+  align-self: center;
+  padding: 7px 14px;
+  border-radius: 10px;
+  background: rgba(180, 130, 24, 0.3);
+  border: 1px solid rgba(244, 199, 83, 0.65);
+  color: #fff0be;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.opp-seat.is-left {
+  opacity: 0.55;
+}
+
+.opp-seat.is-uno {
+  border-color: #f4c753;
+  background: rgba(145, 108, 28, 0.38);
+}
+
+.badge.uno-badge {
+  background: #d72638;
+  color: #ffe899;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.badge.uno-warn-badge {
+  background: #f0b65c;
+  color: #211500;
+  font-weight: 800;
+}
+
+.uno-status-box {
+  gap: 8px;
+}
+
+.uno-color-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  font-weight: 800;
+  font-size: 0.94rem;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+
+.uno-pill-red {
+  background: #d72638;
+  color: #ffffff;
+}
+
+.uno-pill-yellow {
+  background: #eab308;
+  color: #1f1600;
+}
+
+.uno-pill-green {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.uno-pill-blue {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.uno-pill-neutral {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+
+.uno-pill-glyph {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.uno-direction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(8, 22, 19, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: rgba(226, 245, 239, 0.9);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.uno-dir-svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.uno-dir-svg.is-ccw {
+  transform: scaleX(-1);
+}
+
+.uno-alert-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+button.uno-catch-btn {
+  background: #d72638;
+  border-color: #ff99a2;
+  color: #ffffff;
+  font-weight: 800;
+}
+
+button.uno-catch-btn:hover:not(:disabled) {
+  background: #e6394a;
+  border-color: #ffffff;
+}
+
+button.uno-toggle-btn {
+  background: rgba(244, 199, 83, 0.16);
+  border-color: rgba(244, 199, 83, 0.65);
+  color: #ffe9a8;
+  font-weight: 700;
+}
+
+button.uno-toggle-btn:hover:not(:disabled) {
+  background: rgba(244, 199, 83, 0.28);
+  border-color: #f8d45a;
+}
+
+button.uno-toggle-btn.is-armed {
+  background: #d72638;
+  border-color: #f8d45a;
+  color: #fff3c4;
+  box-shadow: 0 0 0 2px rgba(248, 212, 90, 0.45);
+}
+
+button.uno-toggle-btn.is-armed:hover:not(:disabled) {
+  background: #e6394a;
+  border-color: #ffffff;
+}
+
+.uno-challenge-box,
+.uno-drawn-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: rgba(11, 25, 22, 0.9);
+  border: 1px solid rgba(244, 199, 83, 0.55);
+  text-align: center;
+}
+
+.uno-challenge-box p {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.uno-drawn-bar {
+  border-color: rgba(121, 226, 195, 0.55);
+  flex-direction: row;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  text-align: left;
+}
+
+.uno-color-choice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 15px;
+  font-weight: 800;
+  border-width: 2px;
+}
+
+button.uno-choice-red {
+  background: #d72638;
+  border-color: #ffb3ba;
+  color: #ffffff;
+}
+
+button.uno-choice-red:hover:not(:disabled) {
+  background: #e8384a;
+  border-color: #ffffff;
+}
+
+button.uno-choice-yellow {
+  background: #eab308;
+  border-color: #fef08a;
+  color: #1f1600;
+}
+
+button.uno-choice-yellow:hover:not(:disabled) {
+  background: #f5c31e;
+  border-color: #ffffff;
+}
+
+button.uno-choice-green {
+  background: #16a34a;
+  border-color: #bbf7d0;
+  color: #ffffff;
+}
+
+button.uno-choice-green:hover:not(:disabled) {
+  background: #1eb857;
+  border-color: #ffffff;
+}
+
+button.uno-choice-blue {
+  background: #2563eb;
+  border-color: #bfdbfe;
+  color: #ffffff;
+}
+
+button.uno-choice-blue:hover:not(:disabled) {
+  background: #3674f5;
+  border-color: #ffffff;
+}
+
+.uno-hand-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* UNO Cards */
+.uno-card {
+  position: relative;
+  width: clamp(62px, 14vw, 82px);
+  aspect-ratio: 5 / 7;
+  border-radius: 10px;
+  border: 2.5px solid #f7f4ec;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    0 6px 14px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  user-select: none;
+}
+
+.uno-card.uno-red {
+  background: linear-gradient(155deg, #e63946 0%, #c81e2e 100%);
+  color: #c81e2e;
+}
+
+.uno-card.uno-yellow {
+  background: linear-gradient(155deg, #facc15 0%, #d99b06 100%);
+  color: #9e6b00;
+}
+
+.uno-card.uno-green {
+  background: linear-gradient(155deg, #22c55e 0%, #15803d 100%);
+  color: #15803d;
+}
+
+.uno-card.uno-blue {
+  background: linear-gradient(155deg, #3b82f6 0%, #1d4ed8 100%);
+  color: #1d4ed8;
+}
+
+.uno-card.uno-wild {
+  background: linear-gradient(155deg, #2c3340 0%, #14181f 100%);
+  color: #181c24;
+}
+
+.uno-card.uno-back {
+  background: #181c24;
+  border-color: #d7dce3;
+  color: #f8d45a;
+}
+
+button.pile-draw-btn.uno-card.uno-back.is-actionable:hover:not(:disabled) {
+  background: #232936;
+  border-color: #f8d45a;
+  transform: translateY(-3px);
+}
+
+.uno-back-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.uno-oval {
+  width: 82%;
+  height: 78%;
+  border-radius: 50%;
+  background: #fffdf9;
+  transform: rotate(-18deg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+.uno-center {
+  transform: rotate(18deg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.uno-num {
+  font-size: clamp(1.45rem, 3.6vw, 2rem);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+.uno-center-svg {
+  width: clamp(32px, 7.2vw, 42px);
+  height: clamp(32px, 7.2vw, 42px);
+  display: block;
+}
+
+.uno-corner {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.uno-card.uno-yellow .uno-corner {
+  color: #1f1600;
+  text-shadow: none;
+}
+
+.uno-corner-top {
+  top: 4px;
+  left: 5px;
+}
+
+.uno-corner-bot {
+  bottom: 4px;
+  right: 5px;
+  transform: rotate(180deg);
+}
+
+.uno-corner-text {
+  font-size: clamp(0.68rem, 1.8vw, 0.82rem);
+  font-weight: 900;
+}
+
+.uno-mini-glyph {
+  width: 9px;
+  height: 9px;
+}
+
+button.uno-card.is-playable {
+  box-shadow:
+    0 0 0 2.5px var(--accent),
+    0 8px 16px rgba(0, 0, 0, 0.45);
+}
+
+button.uno-card.is-drawn-card {
+  box-shadow:
+    0 0 0 3px #f8d45a,
+    0 10px 20px rgba(0, 0, 0, 0.5);
+}
+
+button.uno-card.is-playable.uno-red:hover:not(:disabled) {
+  background: linear-gradient(155deg, #f04b57 0%, #d42636 100%);
+  border-color: #ffffff;
+  transform: translateY(-7px);
+}
+
+button.uno-card.is-playable.uno-yellow:hover:not(:disabled) {
+  background: linear-gradient(155deg, #fde047 0%, #eab308 100%);
+  border-color: #ffffff;
+  transform: translateY(-7px);
+}
+
+button.uno-card.is-playable.uno-green:hover:not(:disabled) {
+  background: linear-gradient(155deg, #4ade80 0%, #16a34a 100%);
+  border-color: #ffffff;
+  transform: translateY(-7px);
+}
+
+button.uno-card.is-playable.uno-blue:hover:not(:disabled) {
+  background: linear-gradient(155deg, #60a5fa 0%, #2563eb 100%);
+  border-color: #ffffff;
+  transform: translateY(-7px);
+}
+
+button.uno-card.is-playable.uno-wild:hover:not(:disabled) {
+  background: linear-gradient(155deg, #3c4556 0%, #1f2530 100%);
+  border-color: #ffffff;
+  transform: translateY(-7px);
+}
+
+button.uno-card.is-chosen {
+  transform: translateY(-8px);
+  box-shadow:
+    0 0 0 3px #f4c753,
+    0 10px 18px rgba(0, 0, 0, 0.45);
+}
+
+button.uno-card:disabled:not(.is-dimmed) {
+  opacity: 1;
+}
+
+button.uno-card.is-dimmed {
+  opacity: 0.56;
+  filter: saturate(0.7);
+}
+
 /* Compact Matrix widget-mode vertical density */
 body.widget-mode header {
   padding-bottom: 8px;
@@ -2061,7 +2494,8 @@ body.widget-mode .turn-banner {
       .board button,
       .c4-cell,
       .c4-drop-col,
-      .playing-card
+      .playing-card,
+      .uno-card
     )
   ),
   a:where(:not([hidden])) {

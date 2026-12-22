@@ -1,6 +1,8 @@
 import {
   buildCardBack,
   buildPlayingCardContent,
+  buildUnoCardBack,
+  buildUnoCardContent,
   checkerPieceSvg,
   chessPieceSvg,
   formatRank,
@@ -9,6 +11,8 @@ import {
   normalizeSuit,
   suitSvg,
   tttMarkSvg,
+  unoColorGlyphSvg,
+  unoDirectionSvg,
   xiangqiBoardSvg,
   xiangqiPieceEl,
 } from "./ui-art";
@@ -61,6 +65,53 @@ const SUIT_NAMES = {
   },
 };
 
+const UNO_COLORS = {
+  de: { red: "Rot", yellow: "Gelb", green: "Grün", blue: "Blau", wild: "Bunt" },
+  en: {
+    red: "Red",
+    yellow: "Yellow",
+    green: "Green",
+    blue: "Blue",
+    wild: "Wild",
+  },
+};
+
+const UNO_VALUES = {
+  de: {
+    skip: "Aussetzen",
+    reverse: "Richtungswechsel",
+    draw2: "+2",
+    wild: "Farbwahl",
+    wild4: "+4 Farbwahl",
+  },
+  en: {
+    skip: "Skip",
+    reverse: "Reverse",
+    draw2: "+2",
+    wild: "Wild",
+    wild4: "Wild +4",
+  },
+};
+
+const UNO_COLOR_ORDER = { red: 0, yellow: 1, green: 2, blue: 3, wild: 4 };
+const UNO_VALUE_ORDER = {
+  0: 0,
+  1: 1,
+  2: 2,
+  3: 3,
+  4: 4,
+  5: 5,
+  6: 6,
+  7: 7,
+  8: 8,
+  9: 9,
+  skip: 10,
+  reverse: 11,
+  draw2: 12,
+  wild: 13,
+  wild4: 14,
+};
+
 const RULES_COPY = {
   chess: [
     "Schach nach FIDE-Regeln. Figur wählen, Ziel markieren. Bei Bauernumwandlung erscheint die Figurenauswahl.",
@@ -97,6 +148,10 @@ const RULES_COPY = {
   oldmaid: [
     "Gleiche Kartenwerte bilden automatisch Paare und werden abgelegt. Wer am Ende allein den Joker hält, verliert.",
     "Matching ranks pair off automatically. Avoid being the last player holding the Joker.",
+  ],
+  uno: [
+    "Lege dieselbe Farbe oder denselben Wert. Bei 2 Personen wirkt Richtungswechsel wie Aussetzen. Gezogene spielbare Karten darfst du sofort legen. Vor der vorletzten Karte UNO ansagen, sonst drohen 2 Strafkarten. Bei +4 darfst du einen Bluff anzweifeln: stimmt der Vorwurf, zieht die Gegenseite 4, sonst ziehst du 6.",
+    "Match the active color or value. With 2 players, Reverse acts as Skip. A drawn playable card may be played immediately. Call UNO before playing down to one card or risk a 2-card penalty. On Wild +4 you may challenge a bluff: if caught, they draw 4; otherwise you draw 6.",
   ],
 };
 
@@ -154,7 +209,8 @@ function renderScoreBar(scores, labels, classes, themeCls, parent) {
   fill.style.setProperty("--pct", Math.round((s0 / total) * 100) + "%");
 }
 
-function renderOpponentsStrip(table, t, s, seat) {
+function renderOpponentsStrip(table, t, s, seat, ctx = {}) {
+  const leftSet = new Set(t.left || []);
   const others = t.players
     .map((p, idx) => ({ p, idx }))
     .filter(({ idx }) => idx !== seat);
@@ -162,12 +218,19 @@ function renderOpponentsStrip(table, t, s, seat) {
   const oppRow = make("div", "", table, "card-opponents");
   for (const { p, idx } of others) {
     const count = s.handSizes?.[idx] ?? 0;
+    const hasLeft = leftSet.has(p);
+    const hasUno = Boolean(s.unoCalled?.[idx] && count === 1 && !hasLeft);
+    const isVuln = Boolean(
+      s.unoVulnerable === idx && count === 1 && !hasLeft && s.winner === null,
+    );
     const chip = make(
       "div",
       "",
       oppRow,
       "opp-seat" +
-        (s.currentPlayer === idx && s.winner === null ? " is-turn" : ""),
+        (s.currentPlayer === idx && s.winner === null ? " is-turn" : "") +
+        (hasLeft ? " is-left" : "") +
+        (hasUno ? " is-uno" : ""),
     );
     const name = make("span", shortName(p), chip, "opp-name");
     name.title = p;
@@ -175,6 +238,18 @@ function renderOpponentsStrip(table, t, s, seat) {
     const fanCount = Math.min(5, Math.max(0, count));
     for (let k = 0; k < fanCount; k++) make("span", "", fan, "mini-back");
     make("span", String(count), chip, "opp-count");
+    if (hasLeft) {
+      make(
+        "span",
+        ctx.T ? ctx.T("verlassen", "left") : "left",
+        chip,
+        "badge left",
+      );
+    } else if (hasUno) {
+      make("span", "UNO", chip, "badge uno-badge");
+    } else if (isVuln) {
+      make("span", "1!", chip, "badge uno-warn-badge");
+    }
   }
 }
 
@@ -194,7 +269,7 @@ function renderShedding(ctx) {
   const suitNames = de ? SUIT_NAMES.de : SUIT_NAMES.en;
   const table = make("div", "", container, "card-table");
 
-  renderOpponentsStrip(table, t, s, seat);
+  renderOpponentsStrip(table, t, s, seat, ctx);
 
   // Center table: Draw pile + Discard pile + Active suit badge
   const center = make("div", "", table, "card-center-area");
@@ -361,7 +436,7 @@ function renderPairs(ctx) {
   const suitNames = de ? SUIT_NAMES.de : SUIT_NAMES.en;
   const table = make("div", "", container, "card-table");
 
-  renderOpponentsStrip(table, t, s, seat);
+  renderOpponentsStrip(table, t, s, seat, ctx);
 
   // Draw from opponent fan when it's your turn
   if (turn && s.target >= 0 && s.handSizes?.[s.target] > 0) {
@@ -869,8 +944,538 @@ function renderGridGame(ctx) {
   renderRulesHint(gameId, container, ctx);
 }
 
+function formatUnoCardName(card, colorNames, valNames) {
+  if (!card) return "";
+  if (card.color === "wild") return valNames[card.value] || card.value;
+  return (
+    (colorNames[card.color] || card.color) +
+    " " +
+    (valNames[card.value] || card.value)
+  );
+}
+
+function unoEventText(ev, t, T, de) {
+  if (!ev || !ev.type) return "";
+  const colorNames = de ? UNO_COLORS.de : UNO_COLORS.en;
+  const valNames = de ? UNO_VALUES.de : UNO_VALUES.en;
+  const nameOf = (idx) => shortName(t.players[idx] || "");
+  const card = formatUnoCardName(ev.card, colorNames, valNames);
+  const col = ev.color ? colorNames[ev.color] || ev.color : "";
+  const unoTag = ev.uno ? " · UNO!" : "";
+  switch (ev.type) {
+    case "start-card":
+      return T("Startkarte: ", "Opening card: ") + card;
+    case "start-wild":
+      return T(
+        "Startkarte Farbwahl: " + nameOf(ev.actor) + " wählt eine Farbe.",
+        "Opening Wild: " + nameOf(ev.actor) + " chooses a color.",
+      );
+    case "start-skip":
+      return T(
+        "Startkarte Aussetzen: " + nameOf(ev.target) + " setzt aus.",
+        "Opening Skip: " + nameOf(ev.target) + " is skipped.",
+      );
+    case "start-reverse":
+      return T(
+        "Startkarte Richtungswechsel: Spielrichtung umgekehrt.",
+        "Opening Reverse: play direction reversed.",
+      );
+    case "start-draw2":
+      return T(
+        "Startkarte +2: " +
+          nameOf(ev.target) +
+          " zieht " +
+          ev.count +
+          " Karten.",
+        "Opening +2: " + nameOf(ev.target) + " draws " + ev.count + " cards.",
+      );
+    case "initial-color":
+      return nameOf(ev.actor) + T(" wählte ", " chose ") + col + ".";
+    case "play":
+      return nameOf(ev.actor) + T(" legte ", " played ") + card + unoTag;
+    case "skip":
+      return (
+        nameOf(ev.actor) +
+        T(" legte ", " played ") +
+        card +
+        " · " +
+        nameOf(ev.target) +
+        T(" setzt aus", " skipped") +
+        unoTag
+      );
+    case "reverse":
+      return (
+        nameOf(ev.actor) +
+        T(" änderte die Richtung (", " reversed direction (") +
+        card +
+        ")" +
+        unoTag
+      );
+    case "reverse-skip":
+      return (
+        nameOf(ev.actor) +
+        T(" legte ", " played ") +
+        card +
+        " · " +
+        nameOf(ev.target) +
+        T(" setzt aus", " skipped") +
+        unoTag
+      );
+    case "draw2":
+      return (
+        nameOf(ev.actor) +
+        T(" legte ", " played ") +
+        card +
+        " · " +
+        nameOf(ev.target) +
+        T(" zog ", " drew ") +
+        ev.count +
+        unoTag
+      );
+    case "wild":
+      return (
+        nameOf(ev.actor) +
+        T(" legte Farbwahl -> ", " played Wild -> ") +
+        col +
+        unoTag
+      );
+    case "wild4":
+      return (
+        nameOf(ev.actor) +
+        T(" legte +4 -> ", " played Wild +4 -> ") +
+        col +
+        " · " +
+        nameOf(ev.target) +
+        T(" muss reagieren", " must respond") +
+        unoTag
+      );
+    case "wild4-accept":
+      return (
+        nameOf(ev.actor) +
+        T(" nahm +4 an und zog ", " accepted +4 and drew ") +
+        ev.count +
+        T(" Karten.", " cards.")
+      );
+    case "wild4-caught":
+      return (
+        nameOf(ev.actor) +
+        T(" entlarvte den Bluff! ", " caught the bluff! ") +
+        nameOf(ev.target) +
+        T(" zog ", " drew ") +
+        ev.count +
+        T(" Strafkarten.", " penalty cards.")
+      );
+    case "wild4-failed":
+      return (
+        nameOf(ev.actor) +
+        T(
+          " zweifelte zu Unrecht an und zog ",
+          " challenged unsuccessfully and drew ",
+        ) +
+        ev.count +
+        T(" Karten.", " cards.")
+      );
+    case "uno-catch":
+      return (
+        nameOf(ev.actor) +
+        T(" rief zuerst UNO! ", " caught missed UNO! ") +
+        nameOf(ev.target) +
+        T(" zog ", " drew ") +
+        ev.count +
+        T(" Strafkarten.", " penalty cards.")
+      );
+    case "uno-call":
+      return nameOf(ev.actor) + T(" sagte UNO an.", " called UNO.");
+    case "draw":
+      return (
+        nameOf(ev.actor) +
+        T(" zog eine spielbare Karte.", " drew a playable card.")
+      );
+    case "draw-pass":
+      return nameOf(ev.actor) + T(" zog eine Karte.", " drew a card.");
+    case "pass":
+      return (
+        nameOf(ev.actor) +
+        T(" behielt die gezogene Karte.", " kept the drawn card.")
+      );
+    case "pass-empty":
+      return (
+        nameOf(ev.actor) +
+        T(" passte (Stapel leer).", " passed (deck empty).")
+      );
+    case "win-play":
+      return nameOf(ev.actor) + T(" gewann mit ", " won with ") + card + "!";
+    default:
+      return "";
+  }
+}
+
+function renderUno(ctx) {
+  const {
+    container,
+    s,
+    t,
+    seat,
+    turn,
+    T,
+    de,
+    onMove,
+    pendingSuitCard,
+    setPendingSuitCard,
+    pendingUno,
+    setPendingUno,
+  } = ctx;
+  const colorNames = de ? UNO_COLORS.de : UNO_COLORS.en;
+  const valNames = de ? UNO_VALUES.de : UNO_VALUES.en;
+  const legal = s.legalActions || {};
+  const table = make("div", "", container, "card-table uno-table");
+
+  renderOpponentsStrip(table, t, s, seat, ctx);
+
+  // Live public action feed
+  const evText = unoEventText(s.lastEvent, t, T, de);
+  if (evText) {
+    const evBar = make("div", evText, table, "uno-event-bar");
+    evBar.setAttribute("role", "status");
+  }
+
+  // Round score summary when finished
+  if (s.winner !== null && !s.forfeit && typeof s.winPoints === "number") {
+    make(
+      "div",
+      T("Rundenwertung: ", "Round score: ") +
+        shortName(t.players[s.winner]) +
+        " +" +
+        s.winPoints +
+        T(" Punkte", " points"),
+      table,
+      "uno-score-banner",
+    );
+  }
+
+  // Center table: Draw pile + Discard pile + Active color & direction
+  const center = make("div", "", table, "card-center-area uno-center-area");
+
+  const drawWrap = make("div", "", center, "pile-slot");
+  const canDraw = Boolean(turn && legal.canDraw);
+  const drawBtn = make(
+    "button",
+    "",
+    drawWrap,
+    "pile-draw-btn" + (canDraw ? " is-actionable" : ""),
+  );
+  drawBtn.type = "button";
+  drawBtn.disabled = !canDraw;
+  buildUnoCardBack(drawBtn, String(s.stockCount ?? 0));
+  drawBtn.setAttribute(
+    "aria-label",
+    T("Karte ziehen", "Draw card") + " (" + (s.stockCount ?? 0) + ")",
+  );
+  if (canDraw) {
+    drawBtn.onclick = () => {
+      setPendingUno(false);
+      setPendingSuitCard(null);
+      onMove({ draw: true });
+    };
+  }
+  make(
+    "span",
+    T("Stapel", "Stock") + " (" + (s.stockCount ?? 0) + ")",
+    drawWrap,
+    "pile-caption",
+  );
+
+  const discardWrap = make("div", "", center, "pile-slot");
+  const discardEl = make("div", "", discardWrap, "discard-card uno-discard");
+  if (s.discardTop) {
+    buildUnoCardContent(discardEl, s.discardTop.color, s.discardTop.value);
+    discardEl.setAttribute(
+      "aria-label",
+      T("Ablage: ", "Discard: ") +
+        formatUnoCardName(s.discardTop, colorNames, valNames),
+    );
+  }
+  make("span", T("Ablage", "Discard"), discardWrap, "pile-caption");
+
+  const statusWrap = make("div", "", center, "active-suit-box uno-status-box");
+  const activeColor = s.currentColor || null;
+  const colorBadge = make(
+    "div",
+    "",
+    statusWrap,
+    "uno-color-pill " +
+      (activeColor ? "uno-pill-" + activeColor : "uno-pill-neutral"),
+  );
+  colorBadge.append(unoColorGlyphSvg(activeColor || "wild", "uno-pill-glyph"));
+  make(
+    "span",
+    activeColor ? colorNames[activeColor] : T("Farbe offen", "Choose color"),
+    colorBadge,
+  );
+  const dirBadge = make("div", "", statusWrap, "uno-direction-pill");
+  dirBadge.append(unoDirectionSvg(s.direction || 1));
+  make(
+    "span",
+    s.direction === -1
+      ? T("Gegen Uhrzeigersinn", "Counter-clockwise")
+      : T("Uhrzeigersinn", "Clockwise"),
+    dirBadge,
+  );
+
+  // Catch missed UNO or late self-call
+  if (turn && (legal.canCatchUno || legal.canCallUno)) {
+    const unoActionBar = make("div", "", table, "uno-alert-actions");
+    if (legal.canCatchUno) {
+      const targetName = shortName(t.players[s.unoVulnerable]);
+      const catchBtn = make(
+        "button",
+        T("UNO vergessen! ", "Catch missed UNO! ") + targetName + " (+2)",
+        unoActionBar,
+        "uno-catch-btn",
+      );
+      catchBtn.type = "button";
+      catchBtn.onclick = () => onMove({ catchUno: true });
+    }
+    if (legal.canCallUno) {
+      const callBtn = make(
+        "button",
+        T("Jetzt UNO ansagen", "Call UNO now"),
+        unoActionBar,
+        "uno-toggle-btn is-armed",
+      );
+      callBtn.type = "button";
+      callBtn.onclick = () => onMove({ callUno: true });
+    }
+  }
+
+  // Wild +4 challenge prompt
+  if (turn && s.phase === "challenge-wild4" && s.pendingWild4) {
+    const challenger = make("div", "", table, "uno-challenge-box");
+    const offender = shortName(t.players[s.pendingWild4.by]);
+    const prevCol = s.pendingWild4.prevColor
+      ? colorNames[s.pendingWild4.prevColor]
+      : "-";
+    make(
+      "strong",
+      T(
+        offender + " hat +4 gespielt (vorherige Farbe: " + prevCol + ").",
+        offender + " played Wild +4 (previous color: " + prevCol + ").",
+      ),
+      challenger,
+    );
+    make(
+      "p",
+      T(
+        "Bei berechtigtem Zweifel (hatte noch " +
+          prevCol +
+          ") zieht " +
+          offender +
+          " 4 Karten. Sonst ziehst du 6.",
+        "If " +
+          offender +
+          " actually held " +
+          prevCol +
+          ", they draw 4. Otherwise you draw 6.",
+      ),
+      challenger,
+    );
+    const row = make("div", "", challenger, "btn-group");
+    const acceptBtn = make(
+      "button",
+      T("+4 ziehen", "Draw 4"),
+      row,
+      "primary compact",
+    );
+    acceptBtn.type = "button";
+    acceptBtn.onclick = () => onMove({ acceptWild4: true });
+    const chalBtn = make(
+      "button",
+      T("Bluff anzweifeln", "Challenge bluff"),
+      row,
+      "danger-btn compact",
+    );
+    chalBtn.type = "button";
+    chalBtn.onclick = () => onMove({ challengeWild4: true });
+  }
+
+  // Drawn playable card action banner
+  if (turn && s.phase === "drawn") {
+    const drawnBar = make("div", "", table, "uno-drawn-bar");
+    make(
+      "strong",
+      T(
+        "Du hast eine spielbare Karte gezogen. Spiele sie jetzt oder beende den Zug.",
+        "You drew a playable card. Play it now or pass your turn.",
+      ),
+      drawnBar,
+    );
+    const passBtn = make(
+      "button",
+      T("Behalten & Zug beenden", "Keep & pass"),
+      drawnBar,
+      "compact",
+    );
+    passBtn.type = "button";
+    passBtn.onclick = () => {
+      setPendingUno(false);
+      setPendingSuitCard(null);
+      onMove({ pass: true });
+    };
+  }
+
+  // Color picker (controlled state so background polling does not wipe it)
+  const initialChoices = turn ? legal.initialColorChoices || [] : [];
+  const activeOption =
+    turn && pendingSuitCard
+      ? legal.playOptions?.find((m) => m.cardId === pendingSuitCard)
+      : null;
+  const colorList = initialChoices.length
+    ? initialChoices
+    : activeOption?.calledColors || [];
+
+  if (colorList.length) {
+    const box = make("div", "", table, "suit-picker uno-color-picker");
+    const head = make("div", "", box, "suit-picker-head");
+    make("strong", T("Wähle die nächste Farbe", "Choose the next color"), head);
+    if (!initialChoices.length) {
+      const cancel = make(
+        "button",
+        T("Abbrechen", "Cancel"),
+        head,
+        "compact ghost-btn",
+      );
+      cancel.type = "button";
+      cancel.onclick = () => setPendingSuitCard(null);
+    }
+    const row = make("div", "", box, "suit-picker-grid");
+    for (const color of colorList) {
+      const cb = make(
+        "button",
+        "",
+        row,
+        "uno-color-choice-btn uno-choice-" + color,
+      );
+      cb.type = "button";
+      cb.append(unoColorGlyphSvg(color, "uno-pill-glyph"));
+      make("span", colorNames[color] || color, cb);
+      cb.onclick = () => {
+        const cardId = initialChoices.length ? undefined : pendingSuitCard;
+        const callUnoNow = Boolean(
+          !initialChoices.length && s.hand.length === 2 && pendingUno,
+        );
+        setPendingSuitCard(null);
+        setPendingUno(false);
+        onMove({ cardId, color, ...(callUnoNow ? { uno: true } : {}) });
+      };
+    }
+  }
+
+  // Player hand
+  const handSection = make("div", "", table, "hand-section");
+  const handHeader = make("div", "", handSection, "hand-header");
+  const handTitle = make("span", "", handHeader, "uno-hand-title");
+  make(
+    "span",
+    T("Deine Hand", "Your hand") + " (" + s.hand.length + ")",
+    handTitle,
+  );
+  if (s.hand.length === 1 && s.unoCalled?.[seat]) {
+    make("span", "UNO", handTitle, "badge uno-badge");
+  }
+  const handTools = make("div", "", handHeader, "btn-group");
+  const showUnoToggle = Boolean(
+    turn &&
+      s.hand.length === 2 &&
+      (s.phase === "play" || s.phase === "drawn") &&
+      legal.playOptions?.length,
+  );
+  if (showUnoToggle) {
+    const unoBtn = make(
+      "button",
+      pendingUno
+        ? T("UNO wird angesagt", "UNO armed")
+        : T("UNO ansagen", "Call UNO"),
+      handTools,
+      "compact uno-toggle-btn" + (pendingUno ? " is-armed" : ""),
+    );
+    unoBtn.type = "button";
+    unoBtn.setAttribute("aria-pressed", String(Boolean(pendingUno)));
+    unoBtn.onclick = () => setPendingUno(!pendingUno);
+  }
+  if (canDraw) {
+    const drawTextBtn = make(
+      "button",
+      T("Karte ziehen", "Draw card"),
+      handTools,
+      "compact primary",
+    );
+    drawTextBtn.type = "button";
+    drawTextBtn.onclick = () => {
+      setPendingUno(false);
+      setPendingSuitCard(null);
+      onMove({ draw: true });
+    };
+  }
+  if (turn && legal.canPass && s.phase === "play") {
+    const passEmptyBtn = make(
+      "button",
+      T("Passen", "Pass"),
+      handTools,
+      "compact",
+    );
+    passEmptyBtn.type = "button";
+    passEmptyBtn.onclick = () => onMove({ pass: true });
+  }
+
+  const sortedHand = [...s.hand].sort((a, b) => {
+    const cd =
+      (UNO_COLOR_ORDER[a.color] ?? 9) - (UNO_COLOR_ORDER[b.color] ?? 9);
+    if (cd !== 0) return cd;
+    return (UNO_VALUE_ORDER[a.value] ?? 99) - (UNO_VALUE_ORDER[b.value] ?? 99);
+  });
+
+  const handGrid = make("div", "", handSection, "card-hand uno-hand");
+  for (const c of sortedHand) {
+    const opt = legal.playOptions?.find((m) => m.cardId === c.id);
+    const playable = Boolean(turn && opt);
+    const isChosen = Boolean(pendingSuitCard && pendingSuitCard === c.id);
+    const isDrawnCard = Boolean(s.drawnCardId && s.drawnCardId === c.id);
+    const cb = make(
+      "button",
+      "",
+      handGrid,
+      "hand-card-btn" +
+        (playable ? " is-playable" : turn ? " is-dimmed" : "") +
+        (isChosen ? " is-chosen" : "") +
+        (isDrawnCard ? " is-drawn-card" : ""),
+    );
+    cb.type = "button";
+    cb.disabled = !playable;
+    buildUnoCardContent(cb, c.color, c.value);
+    cb.setAttribute(
+      "aria-label",
+      formatUnoCardName(c, colorNames, valNames) +
+        (isDrawnCard ? T(" (neu gezogen)", " (just drawn)") : ""),
+    );
+    if (playable) {
+      cb.onclick = () => {
+        if (opt.calledColors?.length) {
+          setPendingSuitCard(isChosen ? null : c.id);
+        } else {
+          const callUnoNow = Boolean(s.hand.length === 2 && pendingUno);
+          setPendingUno(false);
+          setPendingSuitCard(null);
+          onMove({ cardId: c.id, ...(callUnoNow ? { uno: true } : {}) });
+        }
+      };
+    }
+  }
+  renderRulesHint("uno", container, ctx);
+}
+
 export function renderGameSurface(ctx) {
   const { renderer } = ctx;
+  if (renderer === "uno") return renderUno(ctx);
   if (renderer === "shedding") return renderShedding(ctx);
   if (renderer === "pairs") return renderPairs(ctx);
   if (renderer === "drop") return renderConnect4(ctx);

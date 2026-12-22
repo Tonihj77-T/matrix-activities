@@ -6,6 +6,7 @@ const renderers = new Set([
   "draughts",
   "pairs",
   "shedding",
+  "uno",
   "external",
 ]);
 const categories = new Set([

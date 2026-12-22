@@ -980,6 +980,79 @@ export function gameIconSvg(gameId, category = "board") {
       svg,
     );
     txt.textContent = "8";
+  } else if (gameId === "uno") {
+    svgEl(
+      "rect",
+      {
+        x: 3,
+        y: 6,
+        width: 17,
+        height: 24,
+        rx: 3.2,
+        fill: "#2563eb",
+        stroke: "#ffffff",
+        "stroke-width": 1.1,
+        transform: "rotate(-13 11 18)",
+      },
+      svg,
+    );
+    svgEl(
+      "rect",
+      {
+        x: 10,
+        y: 5,
+        width: 17,
+        height: 24,
+        rx: 3.2,
+        fill: "#16a34a",
+        stroke: "#ffffff",
+        "stroke-width": 1.1,
+        transform: "rotate(-2 18 17)",
+      },
+      svg,
+    );
+    svgEl(
+      "rect",
+      {
+        x: 15,
+        y: 6,
+        width: 17,
+        height: 24,
+        rx: 3.2,
+        fill: "#d72638",
+        stroke: "#ffffff",
+        "stroke-width": 1.1,
+        transform: "rotate(11 23 18)",
+      },
+      svg,
+    );
+    svgEl(
+      "ellipse",
+      {
+        cx: 23.5,
+        cy: 18,
+        rx: 6.2,
+        ry: 9,
+        fill: "#ffffff",
+        transform: "rotate(34 23.5 18)",
+      },
+      svg,
+    );
+    const txt = svgEl(
+      "text",
+      {
+        x: 23.5,
+        y: 21,
+        "text-anchor": "middle",
+        "font-size": 8.5,
+        fill: "#181c24",
+        "font-weight": "900",
+        "font-family": "system-ui, sans-serif",
+        transform: "rotate(11 23.5 18)",
+      },
+      svg,
+    );
+    txt.textContent = "UNO";
   } else if (gameId === "oldmaid" || category === "cards") {
     svgEl(
       "rect",
@@ -1057,4 +1130,358 @@ export function gameIconSvg(gameId, category = "board") {
     );
   }
   return svg;
+}
+
+export function unoColorGlyphSvg(color, cls = "uno-glyph-svg") {
+  const svg = svgEl("svg", {
+    viewBox: "0 0 16 16",
+    class: cls,
+    "aria-hidden": "true",
+  });
+  if (color === "red") {
+    svgEl("circle", { cx: 8, cy: 8, r: 5.5, fill: "currentColor" }, svg);
+  } else if (color === "yellow") {
+    svgEl("polygon", { points: "8,2 14,13 2,13", fill: "currentColor" }, svg);
+  } else if (color === "green") {
+    svgEl(
+      "polygon",
+      { points: "8,1.5 14.5,8 8,14.5 1.5,8", fill: "currentColor" },
+      svg,
+    );
+  } else if (color === "blue") {
+    svgEl(
+      "rect",
+      { x: 2.5, y: 2.5, width: 11, height: 11, rx: 1.5, fill: "currentColor" },
+      svg,
+    );
+  } else {
+    svgEl(
+      "path",
+      { d: "M8 1.5 A6.5 6.5 0 0 1 14.5 8 L8 8 Z", fill: "#e03131" },
+      svg,
+    );
+    svgEl(
+      "path",
+      { d: "M14.5 8 A6.5 6.5 0 0 1 8 14.5 L8 8 Z", fill: "#2563eb" },
+      svg,
+    );
+    svgEl(
+      "path",
+      { d: "M8 14.5 A6.5 6.5 0 0 1 1.5 8 L8 8 Z", fill: "#16a34a" },
+      svg,
+    );
+    svgEl(
+      "path",
+      { d: "M1.5 8 A6.5 6.5 0 0 1 8 1.5 L8 8 Z", fill: "#eab308" },
+      svg,
+    );
+  }
+  return svg;
+}
+
+export function unoDirectionSvg(direction, cls = "uno-dir-svg") {
+  const svg = svgEl("svg", {
+    viewBox: "0 0 24 24",
+    class: cls + (direction === -1 ? " is-ccw" : " is-cw"),
+    "aria-hidden": "true",
+  });
+  svgEl(
+    "path",
+    {
+      d: "M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2.1,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    },
+    svg,
+  );
+  return svg;
+}
+
+function unoActionSvg(value, cls = "uno-center-svg") {
+  const svg = svgEl("svg", {
+    viewBox: "0 0 36 36",
+    class: cls,
+    "aria-hidden": "true",
+  });
+  if (value === "skip") {
+    svgEl(
+      "circle",
+      {
+        cx: 18,
+        cy: 18,
+        r: 11.5,
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": 3.8,
+      },
+      svg,
+    );
+    svgEl(
+      "line",
+      {
+        x1: 9.8,
+        y1: 26.2,
+        x2: 26.2,
+        y2: 9.8,
+        stroke: "currentColor",
+        "stroke-width": 3.8,
+        "stroke-linecap": "round",
+      },
+      svg,
+    );
+  } else if (value === "reverse") {
+    svgEl(
+      "path",
+      {
+        d: "M8 14h15l-4-4M28 22H13l4 4",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": 3.5,
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      },
+      svg,
+    );
+  } else if (value === "draw2") {
+    svgEl(
+      "rect",
+      {
+        x: 6,
+        y: 10,
+        width: 15,
+        height: 20,
+        rx: 2.5,
+        fill: "currentColor",
+        opacity: 0.45,
+        stroke: "#ffffff",
+        "stroke-width": 1.2,
+      },
+      svg,
+    );
+    svgEl(
+      "rect",
+      {
+        x: 14,
+        y: 6,
+        width: 15,
+        height: 20,
+        rx: 2.5,
+        fill: "currentColor",
+        stroke: "#ffffff",
+        "stroke-width": 1.4,
+      },
+      svg,
+    );
+    const t = svgEl(
+      "text",
+      {
+        x: 21.5,
+        y: 19.5,
+        "text-anchor": "middle",
+        "font-size": 11,
+        fill: "#ffffff",
+        "font-weight": "900",
+        "font-family": "system-ui, sans-serif",
+      },
+      svg,
+    );
+    t.textContent = "+2";
+  } else if (value === "wild") {
+    svgEl(
+      "path",
+      { d: "M18 4 A14 14 0 0 1 32 18 L18 18 Z", fill: "#d72638" },
+      svg,
+    );
+    svgEl(
+      "path",
+      { d: "M32 18 A14 14 0 0 1 18 32 L18 18 Z", fill: "#2563eb" },
+      svg,
+    );
+    svgEl(
+      "path",
+      { d: "M18 32 A14 14 0 0 1 4 18 L18 18 Z", fill: "#16a34a" },
+      svg,
+    );
+    svgEl(
+      "path",
+      { d: "M4 18 A14 14 0 0 1 18 4 L18 18 Z", fill: "#eab308" },
+      svg,
+    );
+    svgEl(
+      "circle",
+      {
+        cx: 18,
+        cy: 18,
+        r: 14,
+        fill: "none",
+        stroke: "#181c24",
+        "stroke-width": 1.5,
+      },
+      svg,
+    );
+  } else if (value === "wild4") {
+    const cards = [
+      [5, 11, "#2563eb", -10],
+      [10, 8, "#16a34a", -3],
+      [15, 7, "#eab308", 4],
+      [19, 10, "#d72638", 12],
+    ];
+    for (const [x, y, fill, deg] of cards) {
+      svgEl(
+        "rect",
+        {
+          x,
+          y,
+          width: 11,
+          height: 16,
+          rx: 2,
+          fill,
+          stroke: "#ffffff",
+          "stroke-width": 1.1,
+          transform: `rotate(${deg} ${x + 5.5} ${y + 8})`,
+        },
+        svg,
+      );
+    }
+    svgEl(
+      "rect",
+      {
+        x: 6,
+        y: 20,
+        width: 24,
+        height: 12,
+        rx: 6,
+        fill: "#181c24",
+        stroke: "#ffffff",
+        "stroke-width": 1.2,
+      },
+      svg,
+    );
+    const t = svgEl(
+      "text",
+      {
+        x: 18,
+        y: 29.3,
+        "text-anchor": "middle",
+        "font-size": 9.8,
+        fill: "#ffffff",
+        "font-weight": "900",
+        "font-family": "system-ui, sans-serif",
+      },
+      svg,
+    );
+    t.textContent = "+4";
+  }
+  return svg;
+}
+
+export function unoCornerText(value) {
+  if (value === "skip") return "S";
+  if (value === "reverse") return "R";
+  if (value === "draw2") return "+2";
+  if (value === "wild") return "W";
+  if (value === "wild4") return "+4";
+  return String(value);
+}
+
+export function buildUnoCardContent(el, color, value) {
+  const safeColor = ["red", "yellow", "green", "blue", "wild"].includes(color)
+    ? color
+    : "wild";
+  el.classList.add("uno-card", "uno-" + safeColor);
+
+  const cornerLabel = unoCornerText(value);
+  const top = document.createElement("span");
+  top.className = "uno-corner uno-corner-top";
+  const topTxt = document.createElement("span");
+  topTxt.className = "uno-corner-text";
+  topTxt.textContent = cornerLabel;
+  top.append(topTxt, unoColorGlyphSvg(safeColor, "uno-mini-glyph"));
+
+  const oval = document.createElement("span");
+  oval.className = "uno-oval";
+  const center = document.createElement("span");
+  center.className = "uno-center";
+  if (/^[0-9]$/.test(String(value))) {
+    const num = document.createElement("span");
+    num.className = "uno-num";
+    num.textContent = String(value);
+    center.append(num);
+  } else {
+    center.append(unoActionSvg(value, "uno-center-svg"));
+  }
+  oval.append(center);
+
+  const bot = document.createElement("span");
+  bot.className = "uno-corner uno-corner-bot";
+  const botTxt = document.createElement("span");
+  botTxt.className = "uno-corner-text";
+  botTxt.textContent = cornerLabel;
+  bot.append(botTxt, unoColorGlyphSvg(safeColor, "uno-mini-glyph"));
+
+  el.replaceChildren(oval, top, bot);
+}
+
+export function buildUnoCardBack(el, label = "") {
+  el.classList.add("uno-card", "uno-back");
+  const svg = svgEl("svg", {
+    viewBox: "0 0 60 88",
+    class: "uno-back-svg",
+    "aria-hidden": "true",
+  });
+  svgEl(
+    "rect",
+    {
+      x: 4,
+      y: 4,
+      width: 52,
+      height: 80,
+      rx: 6,
+      fill: "#181c24",
+      stroke: "#e5e9ef",
+      "stroke-width": 1.6,
+    },
+    svg,
+  );
+  svgEl(
+    "ellipse",
+    {
+      cx: 30,
+      cy: 44,
+      rx: 18,
+      ry: 29,
+      fill: "#d72638",
+      stroke: "#f5c43a",
+      "stroke-width": 2,
+      transform: "rotate(26 30 44)",
+    },
+    svg,
+  );
+  const txt = svgEl(
+    "text",
+    {
+      x: 30,
+      y: 49,
+      "text-anchor": "middle",
+      "font-size": 15,
+      fill: "#f8d45a",
+      stroke: "#181c24",
+      "stroke-width": 0.9,
+      "font-weight": "900",
+      "font-family": "system-ui, sans-serif",
+      transform: "rotate(-16 30 44)",
+    },
+    svg,
+  );
+  txt.textContent = "UNO";
+  el.replaceChildren(svg);
+  if (label) {
+    const tag = document.createElement("span");
+    tag.className = "card-back-count";
+    tag.textContent = label;
+    el.append(tag);
+  }
 }

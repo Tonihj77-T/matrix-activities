@@ -62,6 +62,7 @@ let token = sessions.getItem(store),
   selected,
   pendingPromotion = null,
   pendingSuitCard = null,
+  pendingUno = false,
   pendingConfirm = null,
   pendingHandoff = null,
   rulesOpen = false,
@@ -142,6 +143,18 @@ async function run(fn) {
         "Connection failed. Check Matrix and network.",
       );
     if (token && (e.status === 401 || (e.status === 403 && e.auth))) reset();
+    else if (token && e.status === 409 && !polling) {
+      setTimeout(() => {
+        if (token && !busy && !polling) {
+          polling = true;
+          sync("status", {}, { background: true })
+            .catch(() => null)
+            .finally(() => {
+              polling = false;
+            });
+        }
+      }, 0);
+    }
   } finally {
     busy = false;
   }
@@ -386,9 +399,11 @@ function reset() {
   selected = null;
   pendingPromotion = null;
   pendingSuitCard = null;
+  pendingUno = false;
   pendingConfirm = null;
   pendingHandoff = null;
   rulesOpen = false;
+  document.title = "Matrix Activities";
   flipOverrides.clear();
   clearExternalStage();
   updateCallPane();
@@ -543,6 +558,7 @@ async function sync(
       selected = null;
       pendingPromotion = null;
       pendingSuitCard = null;
+      pendingUno = false;
       pendingConfirm = null;
       if (!nextTable || nextTable.id !== prevTable?.id) {
         rulesOpen = false;
@@ -680,6 +696,7 @@ function draw() {
   const meta = t ? catalog.find((g) => g.id === t.game) : null;
 
   if (!t || inLobby || !meta) {
+    document.title = "Matrix Activities";
     clearExternalStage();
     const hero = el("div", "", root, "lobby-hero");
     el("h1", T("Spiel auswählen", "Pick a game"), hero);
@@ -919,6 +936,7 @@ function draw() {
     };
 
     if (kind === "remote" && t.remote?.started) {
+      document.title = "Matrix Activities";
       if (activeSeat) {
         ensureExternalStage(t);
       } else {
@@ -929,6 +947,7 @@ function draw() {
         }
       }
     } else if (!s) {
+      document.title = "Matrix Activities";
       clearExternalStage();
       const waitBox = el("div", "", root, "waiting-panel");
       el(
@@ -1050,6 +1069,9 @@ function draw() {
           (finished ? " is-finished" : turn ? " is-your-turn" : ""),
       );
       banner.setAttribute("role", "status");
+      document.title = turn
+        ? "• " + T("Du bist dran", "Your turn") + " - Matrix Activities"
+        : "Matrix Activities";
       el("strong", statusText, banner);
       if (finished && activeSeat && kind === "local" && activeCount >= min) {
         btn(
@@ -1091,6 +1113,11 @@ function draw() {
         pendingSuitCard,
         setPendingSuitCard: (next) => {
           pendingSuitCard = next;
+          draw();
+        },
+        pendingUno,
+        setPendingUno: (next) => {
+          pendingUno = Boolean(next);
           draw();
         },
         rulesOpen,
@@ -1222,7 +1249,7 @@ if (location.hash) {
 } else if (token) run(() => sync());
 else login();
 
-setInterval(async () => {
+async function pollNow() {
   if (!token || document.hidden || busy || polling) return;
   polling = true;
   try {
@@ -1232,4 +1259,10 @@ setInterval(async () => {
   } finally {
     polling = false;
   }
-}, 2500);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void pollNow();
+});
+
+setInterval(pollNow, 2500);

@@ -365,6 +365,23 @@ test(
     assert.equal(await page.locator(".xq-token").count(), 32);
     await post("close", { id: xq.id, revision: xq.revision }, tokA);
 
+    // 5. UNO: verify UNO table, card back, discard card, color pill, direction pill, and sorted hand
+    let uno = (await post("create", { game: "uno" }, tokA)).table;
+    uno = (await post("join", { id: uno.id, revision: uno.revision }, tokB))
+      .table;
+    uno = (await post("start", { id: uno.id, revision: uno.revision }, tokA))
+      .table;
+    await page.goto(
+      `${origin}/widget?roomId=${encodeURIComponent(room)}&userId=${encodeURIComponent(alice)}`,
+    );
+    await page.locator(".uno-table").waitFor();
+    assert.equal(await page.locator(".pile-draw-btn.uno-back").count(), 1);
+    assert.equal(await page.locator(".uno-discard.uno-card").count(), 1);
+    assert.equal(await page.locator(".uno-color-pill").count(), 1);
+    assert.equal(await page.locator(".uno-direction-pill").count(), 1);
+    assert.ok((await page.locator(".uno-hand .uno-card").count()) >= 7);
+    await post("close", { id: uno.id, revision: uno.revision }, tokA);
+
     assert.deepEqual(errors, []);
   },
 );

@@ -290,7 +290,7 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       const p = n % 2 ? two : one;
       await p.getByText("Du bist dran").waitFor();
       await p
-        .locator(".board button")
+        .locator(".c4-grid button.c4-cell")
         .nth(n % 2)
         .click();
       if (n === (real ? 3 : 2)) {

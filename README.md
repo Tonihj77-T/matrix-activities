@@ -20,6 +20,7 @@ Matrix Activities nutzt eine versionierte Provider-Schnittstelle (`providers/reg
 
 | Spiel | Personen | Kategorie | Modul |
 | --- | ---: | --- | --- |
+| UNO | 2–10 | Karten (privat) | Built-in, 108 Karten, Farbwahl, +4-Bluff-Challenge, UNO-Ansage |
 | Wilde Acht | 2–8 | Karten (privat) | Crazy Eights, Farbwahl, automatische Ansage der letzten Karte |
 | Jokerjagd | 2–6 | Karten (privat) | GameNest Old Maid, verdecktes Ziehen |
 | Schach | 2 | Brettspiel | GameNest mit chess.js, einschließlich Umwandlung |
