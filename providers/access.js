@@ -126,18 +126,21 @@ module.exports = function protect(provider, config) {
         res.destroy();
         return;
       }
-      const csp = (incoming.headers["content-security-policy"] || "")
-        .split(",")
-        .map((policy) =>
-          [
-            ...policy
-              .split(";")
-              .map((d) => d.trim())
-              .filter((d) => d && !/^frame-ancestors(?:\s|$)/i.test(d)),
-            frameCsp,
-          ].join("; "),
-        )
-        .join(", ");
+      const csp =
+        (incoming.headers["content-security-policy"] || "")
+          .split(",")
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .map((policy) =>
+            [
+              ...policy
+                .split(";")
+                .map((d) => d.trim())
+                .filter((d) => d && !/^frame-ancestors(?:\s|$)/i.test(d)),
+              frameCsp,
+            ].join("; "),
+          )
+          .join(", ") || frameCsp;
       const h = {
         ...incoming.headers,
         "cache-control": "private, no-store",

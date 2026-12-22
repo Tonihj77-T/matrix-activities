@@ -1212,6 +1212,23 @@ function unoEventText(ev, t, T, de, formatName = shortName) {
             "Stapel leer – " + nameOf(ev.actor) + " gewinnt nach Punkten!",
             "Deck empty — " + nameOf(ev.actor) + " wins on lowest points!",
           );
+    case "wild4-cancelled":
+      return (
+        nameOf(ev.actor) +
+        T(
+          " hat den Tisch verlassen – +4 entfällt.",
+          " left the table — Wild +4 cancelled.",
+        ) +
+        (col ? T(" Farbe: ", " Color: ") + col + "." : "")
+      );
+    case "abandoned-skip":
+      return (
+        nameOf(ev.actor) +
+        T(
+          " hat den Tisch verlassen – Zug übersprungen.",
+          " left the table — turn skipped.",
+        )
+      );
     default:
       return "";
   }
@@ -1248,36 +1265,41 @@ function renderUno(ctx) {
     evBar.setAttribute("role", "status");
   }
 
-  // Round score summary when finished
-  if (
-    s.winner !== null &&
-    s.winner >= 0 &&
-    !s.forfeit &&
-    typeof s.winPoints === "number"
-  ) {
-    const breakdown = Array.isArray(s.scores)
-      ? " (" +
-        t.players
-          .map((p, idx) =>
-            idx === s.winner
-              ? null
-              : formatName(p) + ": " + (s.scores[idx] ?? 0),
-          )
-          .filter(Boolean)
-          .join(", ") +
-        ")"
-      : "";
-    make(
-      "div",
-      T("Rundenwertung: ", "Round score: ") +
-        formatName(t.players[s.winner]) +
-        " +" +
-        s.winPoints +
-        T(" Punkte", " points") +
-        breakdown,
-      table,
-      "uno-score-banner",
-    );
+  // Round score summary when finished (win or empty-deck tie)
+  if (s.winner !== null && !s.forfeit && Array.isArray(s.scores)) {
+    const labelOf = (p, idx) =>
+      formatName(p) +
+      (leftSet.has(p) ? T(" (verlassen)", " (left)") : "") +
+      ": " +
+      (s.scores[idx] ?? 0);
+    if (s.winner >= 0 && typeof s.winPoints === "number") {
+      const breakdown = t.players
+        .map((p, idx) => (idx === s.winner ? null : labelOf(p, idx)))
+        .filter(Boolean)
+        .join(", ");
+      const scoreBar = make(
+        "div",
+        T("Rundenwertung: ", "Round score: ") +
+          formatName(t.players[s.winner]) +
+          " +" +
+          s.winPoints +
+          T(" Punkte", " points") +
+          (breakdown ? " (" + breakdown + ")" : ""),
+        table,
+        "uno-score-banner",
+      );
+      scoreBar.setAttribute("role", "status");
+    } else if (s.winner === -1) {
+      const breakdown = t.players.map((p, idx) => labelOf(p, idx)).join(", ");
+      const scoreBar = make(
+        "div",
+        T("Rundenwertung (Unentschieden): ", "Round score (draw): ") +
+          breakdown,
+        table,
+        "uno-score-banner",
+      );
+      scoreBar.setAttribute("role", "status");
+    }
   }
 
   // Center table: Draw pile + Discard pile + Active color & direction

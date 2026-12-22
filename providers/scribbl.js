@@ -106,13 +106,17 @@ function createScribblProvider(config, request = fetch) {
         signal: AbortSignal.timeout(6000),
       });
       const cookies = Object.fromEntries(
-        res.headers
-          .getSetCookie()
-          .map((line) => line.split(";")[0].split("="))
+        (res.headers.getSetCookie?.() || [])
+          .map((line) => {
+            const pair = line.split(";")[0];
+            const eq = pair.indexOf("=");
+            return eq > 0
+              ? [pair.slice(0, eq).trim(), pair.slice(eq + 1).trim()]
+              : ["", ""];
+          })
           .filter(
             ([key, value]) =>
               ["usersession", "lobby-id"].includes(key) &&
-              typeof value === "string" &&
               /^[a-zA-Z0-9_-]+$/.test(value),
           ),
       );

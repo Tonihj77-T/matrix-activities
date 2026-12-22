@@ -2436,7 +2436,6 @@ button.uno-card.is-playable {
 }
 
 button.uno-card.is-drawn-card {
-  margin-left: 8px;
   box-shadow:
     0 0 0 3px #f8d45a,
     0 10px 20px rgba(0, 0, 0, 0.5);

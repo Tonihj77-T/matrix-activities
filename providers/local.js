@@ -128,63 +128,15 @@ function adapt(id, version, manifest, load) {
         const actions = view.legalActions;
         const skipOpts = { preserveVulnerability: true };
         if (actions?.initialColorChoices?.length) {
-          return (
+          if (
             engine.handleMove(
               { color: actions.initialColorChoices[0] },
               state,
               seat,
               skipOpts,
-            ) === null
-          );
-        }
-        if (actions?.canAcceptWild4) {
-          return (
-            engine.handleMove({ acceptWild4: true }, state, seat, skipOpts) ===
-            null
-          );
-        }
-        if (actions?.canPass && state.phase === "drawn") {
-          return (
-            engine.handleMove({ pass: true }, state, seat, skipOpts) === null
-          );
-        }
-        if (actions?.canDraw) {
-          if (engine.handleMove({ draw: true }, state, seat, skipOpts) !== null)
+            ) !== null
+          )
             return false;
-          if (
-            state.winner === null &&
-            state.currentPlayer === seat &&
-            state.phase === "drawn"
-          ) {
-            return (
-              engine.handleMove({ pass: true }, state, seat, skipOpts) === null
-            );
-          }
-          return true;
-        }
-        if (actions?.canPass) {
-          return (
-            engine.handleMove({ pass: true }, state, seat, skipOpts) === null
-          );
-        }
-        if (state.hands[seat]?.length > 1) {
-          const opt =
-            actions?.playOptions?.find((o) => !o.calledColors?.length) ||
-            actions?.playOptions?.[0];
-          if (opt) {
-            return (
-              engine.handleMove(
-                {
-                  cardId: opt.cardId,
-                  color: opt.calledColors?.[0],
-                  uno: false,
-                },
-                state,
-                seat,
-                skipOpts,
-              ) === null
-            );
-          }
         }
         return (
           typeof engine.passAbandoned === "function" &&

@@ -103,6 +103,10 @@ let token = sessions.getItem(store),
   failedExternalTableId = null,
   pendingExternalTableId = null,
   externalReqId = 0,
+  sessionEpoch = 0,
+  providerHealth = new Map(),
+  providerHealthAt = 0,
+  providerHealthBusy = false,
   mountedCallUrl = null,
   callVisible = callModeParam || Boolean(requestedCallUrl),
   callLayout = VALID_LAYOUTS.has(savedLayout) ? savedLayout : "split";
@@ -166,6 +170,10 @@ async function run(fn) {
       "Dieser Spielserver wird gerade in einem anderen Raum genutzt. Bitte später erneut versuchen.",
       "This game server is currently busy in another room. Try again later.",
     ]) ||
+      (e.code === "popup_blocked" && [
+        "Popup blockiert. Bitte Popups für diese Seite erlauben.",
+        "Popup blocked. Please allow popups for this site.",
+      ]) ||
       (e.code === "challenge_missing" && [
         "Bestätigungsbefehl im Raum noch nicht gefunden. Bitte erneut prüfen.",
         "Confirmation command not found in room yet. Please try again.",
@@ -469,7 +477,10 @@ async function ensureExternalStage(t, { retry = false } = {}) {
         T("In neuem Tab öffnen", "Open in new tab"),
         async () => {
           const tab = window.open("about:blank", "_blank");
-          if (!tab) throw Error("Popup blocked");
+          if (!tab)
+            throw Object.assign(new Error("Popup blocked"), {
+              code: "popup_blocked",
+            });
           tab.opener = null;
           try {
             const next = await api("launch", { id: t.id });
@@ -584,6 +595,10 @@ function reset() {
   }
   rulesOpen = false;
   document.title = "Matrix Activities";
+  sessionEpoch++;
+  providerHealth.clear();
+  providerHealthAt = 0;
+  providerHealthBusy = false;
   flipOverrides.clear();
   clearExternalStage();
   updateCallPane();
@@ -831,6 +846,75 @@ function seatSwatchClass(gameId, seatIdx) {
   return null;
 }
 
+function refreshProviderHealth(catalog) {
+  if (
+    !token ||
+    providerHealthBusy ||
+    !Array.isArray(catalog) ||
+    !catalog.some((g) => g.kind === "remote") ||
+    Date.now() - providerHealthAt < 30000
+  )
+    return;
+  const epoch = sessionEpoch;
+  providerHealthBusy = true;
+  providerHealthAt = Date.now();
+  api("providers", { refresh: false })
+    .then((data) => {
+      if (epoch !== sessionEpoch || !Array.isArray(data?.providers)) return;
+      let changed = false;
+      for (const p of data.providers) {
+        if (!p || typeof p.id !== "string") continue;
+        const ready = Boolean(p.ready);
+        if (providerHealth.get(p.id) !== ready) {
+          providerHealth.set(p.id, ready);
+          changed = true;
+        }
+      }
+      if (changed && current && (!current.table || inLobby)) {
+        withSearchRestore(draw);
+      }
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (epoch === sessionEpoch) providerHealthBusy = false;
+    });
+}
+
+function addCopyRoomLinkBtn(parent) {
+  const link = new URL("/", location.origin);
+  link.searchParams.set("roomId", room);
+  btn(
+    T("Raumlink kopieren", "Copy room link"),
+    async () => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(link.href);
+          setNotice("Link kopiert", "Link copied");
+          return;
+        }
+      } catch {
+        // Fall back below when widget iframe blocks clipboard API
+      }
+      const ta = document.createElement("textarea");
+      ta.value = link.href;
+      ta.setAttribute("readonly", "");
+      ta.className = "sr-copy";
+      document.body.append(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch {
+        ok = false;
+      }
+      ta.remove();
+      if (ok) setNotice("Link kopiert", "Link copied");
+      else setNotice("Raumlink: " + link.href, "Room link: " + link.href);
+    },
+    parent,
+  );
+}
+
 function draw() {
   root.replaceChildren();
   const { user, room, catalog, tables = [], table: t, rtc } = current;
@@ -933,6 +1017,7 @@ function draw() {
   if (!t || inLobby || !meta) {
     document.title = "Matrix Activities";
     clearExternalStage();
+    refreshProviderHealth(catalog);
     const hero = el("div", "", root, "lobby-hero");
     el("h1", T("Spiel auswählen", "Pick a game"), hero);
     el(
@@ -1077,6 +1162,9 @@ function draw() {
       el("strong", T(g.title.de, g.title.en), titleLine);
       if (g.kind === "remote") {
         el("span", T("Extern", "Remote"), titleLine, "badge");
+        if (providerHealth.get(g.provider) === false) {
+          el("span", T("Offline", "Offline"), titleLine, "badge left");
+        }
       }
       const playersText =
         (g.min === g.max ? String(g.min) : g.min + "–" + g.max) +
@@ -1180,6 +1268,10 @@ function draw() {
       document.title = "Matrix Activities";
       if (activeSeat) {
         ensureExternalStage(t);
+        if (lateJoin && t.players.length < max) {
+          const shareRow = el("div", "", root, "btn-group");
+          addCopyRoomLinkBtn(shareRow);
+        }
       } else {
         clearExternalStage();
         el("p", T("Externe Partie läuft.", "External activity is live."));
@@ -1248,38 +1340,7 @@ function draw() {
           waitActions,
         );
       if (activeSeat) {
-        const link = new URL("/", location.origin);
-        link.searchParams.set("roomId", room);
-        btn(
-          T("Raumlink kopieren", "Copy room link"),
-          async () => {
-            try {
-              if (navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(link.href);
-                setNotice("Link kopiert", "Link copied");
-                return;
-              }
-            } catch {
-              // Fall back below when widget iframe blocks clipboard API
-            }
-            const ta = document.createElement("textarea");
-            ta.value = link.href;
-            ta.setAttribute("readonly", "");
-            ta.className = "sr-copy";
-            document.body.append(ta);
-            ta.select();
-            let ok = false;
-            try {
-              ok = document.execCommand("copy");
-            } catch {
-              ok = false;
-            }
-            ta.remove();
-            if (ok) setNotice("Link kopiert", "Link copied");
-            else setNotice("Raumlink: " + link.href, "Room link: " + link.href);
-          },
-          waitActions,
-        );
+        addCopyRoomLinkBtn(waitActions);
       }
     } else {
       clearExternalStage();
@@ -1392,13 +1453,10 @@ function draw() {
     // Inline confirmation bar (works inside sandboxed Matrix widget iframes without window.confirm)
     if (pendingConfirm) {
       const bar = el("div", "", root, "confirm-bar");
+      const msgText = T(pendingConfirm.message[0], pendingConfirm.message[1]);
       bar.setAttribute("role", "alertdialog");
-      el(
-        "span",
-        T(pendingConfirm.message[0], pendingConfirm.message[1]),
-        bar,
-        "confirm-msg",
-      );
+      bar.setAttribute("aria-label", msgText);
+      el("span", msgText, bar, "confirm-msg");
       const actions = el("div", "", bar, "btn-group");
       const handler = pendingConfirm.onConfirm;
       btn(
@@ -1515,6 +1573,23 @@ async function pollNow() {
     polling = false;
   }
 }
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !current) return;
+  if (pendingConfirm) {
+    pendingConfirm = null;
+    draw();
+  } else if (pendingPromotion) {
+    pendingPromotion = null;
+    draw();
+  } else if (pendingSuitCard) {
+    pendingSuitCard = null;
+    draw();
+  } else if (selected) {
+    selected = null;
+    draw();
+  }
+});
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) void pollNow();

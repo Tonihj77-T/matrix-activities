@@ -51,9 +51,36 @@ function topCard(state) {
   return state.discardPile[state.discardPile.length - 1] || null;
 }
 
+function isAbandoned(state, seat) {
+  return Array.isArray(state.abandoned) && state.abandoned.includes(seat);
+}
+
+function activeSeatCount(state) {
+  let count = 0;
+  for (let i = 0; i < state.hands.length; i++) {
+    if (!isAbandoned(state, i)) count++;
+  }
+  return count;
+}
+
 function nextSeat(state, from, steps = 1) {
   const n = state.hands.length;
-  return (((from + state.direction * steps) % n) + n) % n;
+  if (!n) return 0;
+  let pos = from;
+  const remaining = Math.max(0, steps);
+  for (let s = 0; s < remaining; s++) {
+    let found = false;
+    for (let k = 1; k <= n; k++) {
+      const candidate = (((pos + state.direction * k) % n) + n) % n;
+      if (!isAbandoned(state, candidate)) {
+        pos = candidate;
+        found = true;
+        break;
+      }
+    }
+    if (!found) return (((from + state.direction * steps) % n) + n) % n;
+  }
+  return pos;
 }
 
 function refillDrawPile(state) {
@@ -105,11 +132,14 @@ function computeLegalActions(state, seat) {
   const canCatchUno =
     state.unoVulnerable !== null &&
     state.unoVulnerable !== seat &&
+    !isAbandoned(state, state.unoVulnerable) &&
     state.hands[state.unoVulnerable]?.length === 1;
   if (state.currentPlayer !== seat) return { ...empty, canCatchUno };
 
   const canCallUno =
-    state.unoVulnerable === seat && state.hands[seat]?.length === 1;
+    state.unoVulnerable === seat &&
+    !isAbandoned(state, seat) &&
+    state.hands[seat]?.length === 1;
 
   if (state.phase === "choose-initial-color") {
     return { ...empty, initialColorChoices: [...COLORS], canCatchUno };
@@ -181,6 +211,7 @@ function createState() {
     winPoints: 0,
     scores: null,
     consecutiveEmptyPasses: 0,
+    abandoned: [],
   };
 }
 
@@ -201,6 +232,7 @@ function initGame(state, playerCount) {
   state.winPoints = 0;
   state.scores = null;
   state.consecutiveEmptyPasses = 0;
+  state.abandoned = [];
 
   for (let round = 0; round < 7; round++) {
     for (let seat = 0; seat < playerCount; seat++) {
@@ -269,10 +301,14 @@ function finishGame(state, winner) {
 
 function resolveEmptyDeck(state) {
   const scores = state.hands.map(totalHandPoints);
-  const minScore = Math.min(...scores);
-  const leaders = scores
-    .map((pts, idx) => (pts === minScore ? idx : -1))
-    .filter((idx) => idx >= 0);
+  const eligible = scores
+    .map((pts, idx) => (isAbandoned(state, idx) ? null : { pts, idx }))
+    .filter(Boolean);
+  const pool = eligible.length
+    ? eligible
+    : scores.map((pts, idx) => ({ pts, idx }));
+  const minScore = Math.min(...pool.map((p) => p.pts));
+  const leaders = pool.filter((p) => p.pts === minScore).map((p) => p.idx);
   if (leaders.length === 1) {
     finishGame(state, leaders[0]);
     state.lastEvent = { type: "win-empty", actor: leaders[0] };
@@ -300,7 +336,12 @@ function handleMove(move, state, seat, opts = {}) {
   // (allowed out of turn so 2-player Skip/Reverse/Draw 2 remain catchable).
   if (move.catchUno === true) {
     const target = state.unoVulnerable;
-    if (target === null || target === seat || state.hands[target]?.length !== 1)
+    if (
+      target === null ||
+      target === seat ||
+      isAbandoned(state, target) ||
+      state.hands[target]?.length !== 1
+    )
       return "No player to catch";
     const drawn = drawCards(state, target, 2);
     state.unoVulnerable = null;
@@ -423,7 +464,7 @@ function handleMove(move, state, seat, opts = {}) {
     if (state.phase === "play" && actions.canPass) {
       maybeClearVuln();
       state.consecutiveEmptyPasses = (state.consecutiveEmptyPasses || 0) + 1;
-      if (state.consecutiveEmptyPasses >= state.hands.length) {
+      if (state.consecutiveEmptyPasses >= activeSeatCount(state)) {
         resolveEmptyDeck(state);
         return null;
       }
@@ -497,7 +538,6 @@ function handleMove(move, state, seat, opts = {}) {
     if (state.unoVulnerable === seat) state.unoVulnerable = null;
   }
 
-  const playerCount = state.hands.length;
   if (card.value === "skip") {
     const skipped = nextSeat(state, seat, 1);
     state.currentColor = card.color;
@@ -512,7 +552,7 @@ function handleMove(move, state, seat, opts = {}) {
   } else if (card.value === "reverse") {
     state.currentColor = card.color;
     state.direction = -state.direction;
-    if (playerCount === 2) {
+    if (activeSeatCount(state) === 2) {
       const skipped = nextSeat(state, seat, 1);
       state.currentPlayer = seat;
       state.lastEvent = {
@@ -630,7 +670,35 @@ function playerView(state, seat) {
 }
 
 function onLeave(state, seat) {
+  if (!Array.isArray(state.abandoned)) state.abandoned = [];
+  if (!state.abandoned.includes(seat)) state.abandoned.push(seat);
   if (state.unoVulnerable === seat) state.unoVulnerable = null;
+  if (Array.isArray(state.unoCalled)) state.unoCalled[seat] = false;
+  if (state.phase === "challenge-wild4" && state.pendingWild4) {
+    const pending = state.pendingWild4;
+    if (pending.by === seat) {
+      state.pendingWild4 = null;
+      state.phase = "play";
+      if (pending.prevColor) state.currentColor = pending.prevColor;
+      if (isAbandoned(state, pending.target)) {
+        state.currentPlayer = nextSeat(state, pending.target, 1);
+      } else {
+        state.currentPlayer = pending.target;
+      }
+      state.lastEvent = {
+        type: "wild4-cancelled",
+        actor: seat,
+        ...(pending.prevColor ? { color: pending.prevColor } : {}),
+      };
+    } else if (pending.target === seat) {
+      state.pendingWild4 = null;
+      state.phase = "play";
+      if (state.currentPlayer === seat) {
+        state.currentPlayer = nextSeat(state, seat, 1);
+      }
+      state.lastEvent = { type: "abandoned-skip", actor: seat };
+    }
+  }
 }
 
 function passAbandoned(state, seat) {
@@ -638,17 +706,8 @@ function passAbandoned(state, seat) {
   state.phase = "play";
   state.drawnCardId = null;
   state.pendingWild4 = null;
-  state.consecutiveEmptyPasses = (state.consecutiveEmptyPasses || 0) + 1;
-  if (
-    state.drawPile.length === 0 &&
-    state.discardPile.length <= 1 &&
-    state.consecutiveEmptyPasses >= state.hands.length
-  ) {
-    resolveEmptyDeck(state);
-    return true;
-  }
   state.currentPlayer = nextSeat(state, seat, 1);
-  state.lastEvent = { type: "pass-empty", actor: seat };
+  state.lastEvent = { type: "abandoned-skip", actor: seat };
   return true;
 }
 

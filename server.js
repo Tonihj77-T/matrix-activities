@@ -138,17 +138,18 @@ function gateway(env, request = fetch, options = {}) {
     .split(/[\s,]+/)
     .filter(Boolean);
   const isInviterAllowed = (sender) => {
-    if (typeof sender !== "string" || !sender.startsWith("@")) return false;
+    if (typeof sender !== "string" || !/^@[^:\s]+:[^\s]+$/.test(sender))
+      return false;
     const colon = sender.indexOf(":");
-    if (colon < 2) return false;
     const server = sender.slice(colon + 1).toLowerCase();
-    return inviteServers.some((pattern) =>
-      pattern === "*"
-        ? true
-        : pattern.startsWith("*.")
-          ? server.endsWith(pattern.slice(1))
-          : server === pattern,
-    );
+    return inviteServers.some((pattern) => {
+      if (pattern === "*") return true;
+      if (pattern.startsWith("*.")) {
+        const suffix = pattern.slice(1);
+        return server.endsWith(suffix) && server.length > suffix.length;
+      }
+      return server === pattern;
+    });
   };
 
   const frameSrcList = [
@@ -373,11 +374,17 @@ function gateway(env, request = fetch, options = {}) {
         signal: AbortSignal.timeout(5000),
       },
     );
-    check(
-      encryption.status === 404 &&
-        (await encryption.json()).errcode === "M_NOT_FOUND",
-      412,
-    );
+    if (encryption.ok) {
+      await encryption.body?.cancel?.().catch(() => null);
+      check(false, 412);
+    }
+    if (encryption.status === 404) {
+      const body = await encryption.json().catch(() => null);
+      check(body?.errcode === "M_NOT_FOUND", 502);
+      return;
+    }
+    await encryption.body?.cancel?.().catch(() => null);
+    check(false, 502);
   }
 
   const notices = env.ROOM_NOTICES === "true";
@@ -641,7 +648,7 @@ function gateway(env, request = fetch, options = {}) {
       check(
         isRoomAllowed(room) &&
           typeof user === "string" &&
-          /^@[^:]+:.+$/.test(user),
+          /^@[^:\s]+:[^\s]+$/.test(user),
         403,
       );
       if (action === "openid") {

@@ -575,4 +575,101 @@ test("UNO rejects invalid catchUno requests and preserves fairness when players 
   a.equal(ab.state.winner, null);
   a.equal(ab.state.currentPlayer, 1);
   a.equal(ab.state.hands[0].length, 1);
+  // Remaining active players pass once each -> active player with lowest score wins (not departed seat 0)
+  ab.state.hands[1] = [{ id: "b1", color: "blue", value: "9" }];
+  ab.state.hands[2] = [{ id: "c1", color: "green", value: "6" }];
+  ab.state.hands[0] = [{ id: "a1", color: "red", value: "1" }]; // lowest overall, but abandoned!
+  ab = act(ab, "b", {
+    id: ab.id,
+    revision: ab.revision,
+    action: "move",
+    pass: true,
+  });
+  a.equal(ab.state.winner, null);
+  ab = act(ab, "c", {
+    id: ab.id,
+    revision: ab.revision,
+    action: "move",
+    pass: true,
+  });
+  a.equal(ab.state.winner, 2);
+
+  // Reverse acts as Skip when 3-player UNO drops to 2 active seats
+  let rev2 = act(null, "a", { action: "create", game: "uno" });
+  rev2 = act(rev2, "b", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "join",
+  });
+  rev2 = act(rev2, "c", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "join",
+  });
+  rev2 = act(rev2, "a", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "start",
+  });
+  rev2.state.phase = "play";
+  rev2.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  rev2.state.currentColor = "red";
+  rev2.state.hands = [
+    [
+      { id: "a1", color: "red", value: "reverse" },
+      { id: "a2", color: "blue", value: "3" },
+    ],
+    [{ id: "b1", color: "yellow", value: "4" }],
+    [{ id: "c1", color: "green", value: "5" }],
+  ];
+  rev2.state.handSizes = [2, 1, 1];
+  rev2.state.currentPlayer = 0;
+  rev2 = act(rev2, "c", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "leave",
+  });
+  rev2 = act(rev2, "a", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "move",
+    cardId: "a1",
+    uno: true,
+  });
+  a.equal(rev2.state.currentPlayer, 0);
+  a.equal(rev2.state.lastEvent.type, "reverse-skip");
+
+  // Wild+4 offender leaving mid-challenge cancels the challenge and restores prevColor
+  let w4 = act(null, "a", { action: "create", game: "uno" });
+  w4 = act(w4, "b", { id: w4.id, revision: w4.revision, action: "join" });
+  w4 = act(w4, "c", { id: w4.id, revision: w4.revision, action: "join" });
+  w4 = act(w4, "a", { id: w4.id, revision: w4.revision, action: "start" });
+  w4.state.phase = "play";
+  w4.state.discardPile = [{ id: "top", color: "green", value: "3" }];
+  w4.state.currentColor = "green";
+  w4.state.direction = 1;
+  w4.state.hands = [
+    [
+      { id: "a1", color: "wild", value: "wild4" },
+      { id: "a2", color: "yellow", value: "9" },
+    ],
+    [{ id: "b1", color: "blue", value: "4" }],
+    [{ id: "c1", color: "red", value: "5" }],
+  ];
+  w4.state.handSizes = [2, 1, 1];
+  w4.state.currentPlayer = 0;
+  w4 = act(w4, "a", {
+    id: w4.id,
+    revision: w4.revision,
+    action: "move",
+    cardId: "a1",
+    color: "blue",
+  });
+  a.equal(w4.state.phase, "challenge-wild4");
+  w4 = act(w4, "a", { id: w4.id, revision: w4.revision, action: "leave" });
+  a.equal(w4.state.phase, "play");
+  a.equal(w4.state.pendingWild4, null);
+  a.equal(w4.state.currentColor, "green");
+  a.equal(w4.state.currentPlayer, 1);
+  a.equal(w4.state.lastEvent.type, "wild4-cancelled");
 });
