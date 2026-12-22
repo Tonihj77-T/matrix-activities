@@ -15,6 +15,8 @@ function createState() {
     board: Array(9).fill(null),
     currentPlayer: 0,
     winner: null,
+    lastMove: null,
+    winningLine: null,
   };
 }
 
@@ -25,6 +27,7 @@ function handleMove(move, state, player) {
   if (!Number.isInteger(cell) || cell < 0 || cell >= 9) return "Invalid cell";
   if (state.board[cell] !== null) return "Cell occupied";
   state.board[cell] = player;
+  state.lastMove = { row: Math.floor(cell / 3), col: cell % 3 };
   for (const [a, b, c] of LINES) {
     if (
       state.board[a] !== null &&
@@ -32,6 +35,10 @@ function handleMove(move, state, player) {
       state.board[a] === state.board[c]
     ) {
       state.winner = player;
+      state.winningLine = [a, b, c].map((idx) => ({
+        row: Math.floor(idx / 3),
+        col: idx % 3,
+      }));
       return null;
     }
   }

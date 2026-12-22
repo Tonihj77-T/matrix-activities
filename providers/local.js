@@ -148,6 +148,8 @@ function adapt(id, version, manifest, load) {
           forfeit: Boolean(state.forfeit),
           board,
           legalMoves,
+          lastMove: state.lastMove || null,
+          winningLine: state.winningLine || null,
         };
       }
       const { moveHistory, ...safe } = engine.playerView(state, seat);
@@ -160,10 +162,90 @@ function adapt(id, version, manifest, load) {
                 to: { row: m.toRow, col: m.toCol },
               },
         );
+      if (Array.isArray(moveHistory)) {
+        safe.moveCount = moveHistory.length;
+        const tail = moveHistory.at(-1);
+        if (tail && !safe.lastMove) {
+          if (tail.from && tail.to) {
+            safe.lastMove = {
+              from: tail.from,
+              to: tail.to,
+              ...(tail.san ? { san: tail.san } : {}),
+            };
+          } else if (
+            Number.isInteger(tail.fromRow) &&
+            Number.isInteger(tail.toRow)
+          ) {
+            safe.lastMove = {
+              from: { row: tail.fromRow, col: tail.fromCol },
+              to: { row: tail.toRow, col: tail.toCol },
+            };
+          }
+        }
+        if (game === "chess") {
+          const captured = [[], []];
+          for (const [idx, mv] of moveHistory.entries()) {
+            if (mv.captured) captured[idx % 2].push(mv.captured.toUpperCase());
+          }
+          safe.captured = captured;
+          try {
+            const { Chess } = require("../vendor/vendor/chessjs");
+            safe.inCheck = Boolean(
+              state.fen && new Chess(state.fen).in_check(),
+            );
+          } catch {
+            safe.inCheck = false;
+          }
+        }
+        if (game === "chinesechess") {
+          safe.inCheck = Boolean(tail?.check);
+        }
+      }
+      if (
+        game === "connect4" &&
+        (winner === 0 || winner === 1) &&
+        Array.isArray(safe.board)
+      ) {
+        safe.winningLine = findConnectLine(safe.board, winner, 4);
+      }
       if (state.forfeit) safe.forfeit = true;
       return safe;
     },
   };
+}
+
+function findConnectLine(board, side, need) {
+  const rows = board.length,
+    cols = board[0]?.length || 0;
+  const dirs = [
+    [0, 1],
+    [1, 0],
+    [1, 1],
+    [1, -1],
+  ];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (board[r][c] !== side) continue;
+      for (const [dr, dc] of dirs) {
+        const line = [{ row: r, col: c }];
+        let nr = r + dr,
+          nc = c + dc;
+        while (
+          nr >= 0 &&
+          nr < rows &&
+          nc >= 0 &&
+          nc < cols &&
+          board[nr][nc] === side
+        ) {
+          line.push({ row: nr, col: nc });
+          nr += dr;
+          nc += dc;
+        }
+        if (line.length >= need) return line;
+      }
+    }
+  }
+  return null;
 }
 module.exports = [
   adapt(

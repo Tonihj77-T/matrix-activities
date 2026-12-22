@@ -136,6 +136,10 @@ function handleMove(move, state, player) {
     promoted = true;
   }
   state.board[to.row][to.col] = piece;
+  state.lastMove = {
+    from: { row: from.row, col: from.col },
+    to: { row: to.row, col: to.col },
+  };
   state.noProgressMoves =
     match.capture || wasMan ? 0 : (state.noProgressMoves || 0) + 1;
   if (match.capture && !promoted) {
@@ -164,15 +168,19 @@ function playerView(state, seat) {
       if (cell) counts[cell.side]++;
     }
   }
+  const activeMoves =
+    state.winner === null && seat === state.currentPlayer
+      ? legalMovesFor(state, seat)
+      : [];
   return {
     currentPlayer: state.currentPlayer,
     winner: state.winner,
     board: state.board,
     scores: counts,
-    legalMoves:
-      state.winner === null && seat === state.currentPlayer
-        ? legalMovesFor(state, seat).map(({ from, to }) => ({ from, to }))
-        : [],
+    lastMove: state.lastMove || null,
+    chainFrom: state.chainFrom || null,
+    mustCapture: activeMoves.some((m) => Boolean(m.capture)),
+    legalMoves: activeMoves.map(({ from, to }) => ({ from, to })),
   };
 }
 

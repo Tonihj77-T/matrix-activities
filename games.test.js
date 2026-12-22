@@ -106,3 +106,33 @@ for (const { id: game } of catalog)
       a.notEqual(t.state.loser, null);
     }
   });
+
+test("rematch rotates starting player and resets finished local games", () => {
+  let t = act(null, "a", { action: "create", game: "tictactoe" });
+  const doIt = (u, action, b = {}) => {
+    t = act(t, u, { id: t.id, revision: t.revision, action, ...b });
+  };
+  doIt("b", "join");
+  doIt("a", "start");
+  a.throws(() => doIt("a", "rematch"));
+  for (const [row, col] of [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+    [0, 2],
+  ]) {
+    doIt(t.players[t.state.currentPlayer], "move", { row, col });
+  }
+  const finishedView = view(t, "a").state;
+  a.equal(finishedView.winner, 0);
+  a.equal(finishedView.winningLine.length, 3);
+  a.deepEqual(finishedView.lastMove, { row: 0, col: 2 });
+
+  doIt("b", "rematch");
+  a.deepEqual(t.players, ["b", "a"]);
+  a.equal(t.host, "a");
+  a.equal(t.state.winner, null);
+  a.equal(t.state.currentPlayer, 0);
+  a.equal(view(t, "b").state.lastMove, null);
+});

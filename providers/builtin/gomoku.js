@@ -13,11 +13,13 @@ function createState() {
     currentPlayer: 0,
     winner: null,
     moves: 0,
+    lastMove: null,
+    winningLine: null,
   };
 }
 
-function countDir(board, r, c, dr, dc, player) {
-  let n = 0;
+function collectDir(board, r, c, dr, dc, player) {
+  const cells = [];
   let nr = r + dr;
   let nc = c + dc;
   while (
@@ -27,11 +29,11 @@ function countDir(board, r, c, dr, dc, player) {
     nc < SIZE &&
     board[nr][nc] === player
   ) {
-    n++;
+    cells.push({ row: nr, col: nc });
     nr += dr;
     nc += dc;
   }
-  return n;
+  return cells;
 }
 
 function handleMove(move, state, player) {
@@ -50,13 +52,13 @@ function handleMove(move, state, player) {
   if (state.board[row][col] !== null) return "Cell occupied";
   state.board[row][col] = player;
   state.moves++;
+  state.lastMove = { row, col };
   for (const [dr, dc] of DIRS) {
-    const total =
-      1 +
-      countDir(state.board, row, col, dr, dc, player) +
-      countDir(state.board, row, col, -dr, -dc, player);
-    if (total >= 5) {
+    const pos = collectDir(state.board, row, col, dr, dc, player);
+    const neg = collectDir(state.board, row, col, -dr, -dc, player);
+    if (1 + pos.length + neg.length >= 5) {
       state.winner = player;
+      state.winningLine = [...neg.reverse(), { row, col }, ...pos];
       return null;
     }
   }

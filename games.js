@@ -157,6 +157,19 @@ function runtime(providers = local) {
         advanceAbandoned(provider, t);
         break;
       }
+      case "rematch": {
+        check(entry.kind === "local", 400);
+        check(i >= 0 && !leftList(t).includes(u), 403);
+        check(started && t.state && t.state.winner !== null, 409);
+        const remaining = activeSeats(t).map((s) => s.user);
+        check(remaining.length >= entry.min, 409);
+        if (remaining.length > 1) remaining.push(remaining.shift());
+        t.players = remaining;
+        t.left = [];
+        if (!remaining.includes(hostOf(t))) t.host = remaining[0];
+        t.state = provider.start(t.game, t.players.length);
+        break;
+      }
       default:
         check(false);
     }
