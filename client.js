@@ -96,6 +96,11 @@ async function run(fn) {
     await fn();
   } catch (e) {
     notice.textContent =
+      (e.code === "occupied" &&
+        T(
+          "Dieser Spielserver wird gerade in einem anderen Raum genutzt. Bitte später erneut versuchen.",
+          "This game server is currently busy in another room. Try again later.",
+        )) ||
       {
         401: T(
           "Anmeldung abgelaufen oder ungültig.",
@@ -145,7 +150,11 @@ async function api(action, data = {}) {
   });
   if (!r.ok) {
     const body = await r.json().catch(() => ({}));
-    throw { status: r.status, auth: body?.error === "auth" };
+    throw {
+      status: r.status,
+      auth: body?.error === "auth",
+      code: body?.error || "",
+    };
   }
   return r.json();
 }

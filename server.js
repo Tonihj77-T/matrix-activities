@@ -23,6 +23,22 @@ function parseHttpsOrigins(raw) {
     });
 }
 
+function isRtcMembershipLive(obj, originTs, now) {
+  if (obj.expires_ts !== undefined && obj.expires_ts !== null) {
+    const abs = Number(obj.expires_ts);
+    return Number.isFinite(abs) && abs > now;
+  }
+  if (obj.expires !== undefined && obj.expires !== null) {
+    const rel = Number(obj.expires);
+    const base = Number(originTs);
+    if (!Number.isFinite(rel) || rel <= 0) return false;
+    // Some clients send relative duration (ms); treat >=1e12 as absolute epoch ms defensively.
+    if (rel >= 1e12) return rel > now;
+    return Number.isFinite(base) && base > 0 && base + rel > now;
+  }
+  return true;
+}
+
 function extractRtcParticipants(events, now = Date.now()) {
   const participants = new Set();
   if (!Array.isArray(events)) return [];
@@ -35,11 +51,12 @@ function extractRtcParticipants(events, now = Date.now()) {
     const c = ev.content;
     if (!c || typeof c !== "object" || Object.keys(c).length === 0) continue;
     if (Array.isArray(c.memberships)) {
-      const hasLive = c.memberships.some((m) => {
-        if (!m || typeof m !== "object") return false;
-        const exp = Number(m.expires_ts ?? m.expires ?? 0);
-        return !exp || exp > now;
-      });
+      const hasLive = c.memberships.some(
+        (m) =>
+          m &&
+          typeof m === "object" &&
+          isRtcMembershipLive(m, ev.origin_server_ts, now),
+      );
       if (
         hasLive &&
         typeof ev.state_key === "string" &&
@@ -50,8 +67,7 @@ function extractRtcParticipants(events, now = Date.now()) {
       continue;
     }
     if (c.application === "m.call" || c.focus_active || c.foci_preferred) {
-      const exp = Number(c.expires_ts ?? c.expires ?? 0);
-      if (!exp || exp > now) {
+      if (isRtcMembershipLive(c, ev.origin_server_ts, now)) {
         const uid =
           typeof ev.sender === "string" && ev.sender.startsWith("@")
             ? ev.sender
@@ -212,8 +228,24 @@ function gateway(env, request = fetch, options = {}) {
   }
   sweep();
 
-  if (registry.providers.some((p) => typeof p.discoverGames === "function")) {
+  const hasDiscoverable = registry.providers.some(
+    (p) => typeof p.discoverGames === "function",
+  );
+  let discoverTimer = null;
+  if (hasDiscoverable) {
+    const refreshPending = () => {
+      if (
+        registry.providers.some(
+          (p) =>
+            typeof p.discoverGames === "function" && p.listGames().length === 0,
+        )
+      ) {
+        registry.refresh().catch(() => null);
+      }
+    };
     registry.refresh().catch(() => null);
+    discoverTimer = setInterval(refreshPending, 30000);
+    discoverTimer.unref();
   }
 
   function authFail(status = 401) {
@@ -253,28 +285,40 @@ function gateway(env, request = fetch, options = {}) {
 
   const roomUrl = (r) =>
     HOMESERVER + "/_matrix/client/v3/rooms/" + encodeURIComponent(r);
+  const MAX_CACHE = 512;
   const roomCache = new Map();
+  function setBounded(map, k, v) {
+    if (map.has(k)) map.delete(k);
+    else if (map.size >= MAX_CACHE) map.delete(map.keys().next().value);
+    map.set(k, v);
+  }
 
   async function members(room, fresh = false) {
     let c = roomCache.get(room);
     if (fresh || !c || Date.now() - c.time > 4000) {
-      c = {
+      const entry = {
         time: Date.now(),
-        data: get(roomUrl(room) + "/members?membership=join").then(
-          ({ chunk }) =>
-            new Map(
-              chunk
-                .filter(
-                  (e) =>
-                    e.type === "m.room.member" &&
-                    e.content.membership === "join" &&
-                    e.event_id,
-                )
-                .map((e) => [e.state_key, e.event_id]),
-            ),
-        ),
+        data: get(roomUrl(room) + "/members?membership=join")
+          .then(
+            ({ chunk }) =>
+              new Map(
+                chunk
+                  .filter(
+                    (e) =>
+                      e.type === "m.room.member" &&
+                      e.content.membership === "join" &&
+                      e.event_id,
+                  )
+                  .map((e) => [e.state_key, e.event_id]),
+              ),
+          )
+          .catch((err) => {
+            if (roomCache.get(room) === entry) roomCache.delete(room);
+            throw err;
+          }),
       };
-      roomCache.set(room, c);
+      c = entry;
+      setBounded(roomCache, room, c);
     }
     const m = await c.data;
     if (!m.has(BOT_ID)) authFail(403);
@@ -832,9 +876,11 @@ function gateway(env, request = fetch, options = {}) {
   }
 
   const rtcCache = new Map();
+  const MAX_STATE_BYTES = 2 * 1024 * 1024;
   async function getRtcStatus(room) {
     const cached = rtcCache.get(room);
     if (cached && Date.now() - cached.time < 5000) return cached.data;
+    const empty = { active: false, participants: [], callCount: 0 };
     try {
       const res = await request(roomUrl(room) + "/state", {
         headers: { Authorization: "Bearer " + BOT_TOKEN },
@@ -842,28 +888,38 @@ function gateway(env, request = fetch, options = {}) {
         signal: AbortSignal.timeout(4000),
       });
       if (!res.ok) {
-        const empty = { active: false, participants: [], callCount: 0 };
-        rtcCache.set(room, { time: Date.now(), data: empty });
+        setBounded(rtcCache, room, { time: Date.now(), data: empty });
         return empty;
       }
-      const events = await res.json();
+      const len = Number(res.headers?.get?.("content-length") || 0);
+      if (len > MAX_STATE_BYTES) {
+        setBounded(rtcCache, room, { time: Date.now(), data: empty });
+        return empty;
+      }
+      const text = await res.text();
+      if (text.length > MAX_STATE_BYTES) {
+        setBounded(rtcCache, room, { time: Date.now(), data: empty });
+        return empty;
+      }
+      const events = JSON.parse(text);
       const participants = extractRtcParticipants(events);
       const result = {
         active: participants.length > 0,
         participants,
         callCount: participants.length,
       };
-      rtcCache.set(room, { time: Date.now(), data: result });
+      setBounded(rtcCache, room, { time: Date.now(), data: result });
       return result;
     } catch {
-      const empty = { active: false, participants: [], callCount: 0 };
-      rtcCache.set(room, { time: Date.now(), data: empty });
+      setBounded(rtcCache, room, { time: Date.now(), data: empty });
       return empty;
     }
   }
 
+  let stopped = false;
   let inviteTimer = null;
   let syncSince = "";
+  let pollingInvites = false;
   if (autoAcceptInvites) {
     const inviteFilter = encodeURIComponent(
       JSON.stringify({
@@ -879,13 +935,15 @@ function gateway(env, request = fetch, options = {}) {
       }),
     );
     const pollInvites = async () => {
+      if (pollingInvites || stopped) return;
+      pollingInvites = true;
       try {
         const qs =
           `?timeout=0&filter=${inviteFilter}` +
           (syncSince ? `&since=${encodeURIComponent(syncSince)}` : "");
         const data = await get(HOMESERVER + "/_matrix/client/v3/sync" + qs);
-        if (data?.next_batch) syncSince = data.next_batch;
         const invites = data?.rooms?.invite || {};
+        let allHandled = true;
         for (const roomId of Object.keys(invites)) {
           if (!isRoomAllowed(roomId)) continue;
           const inviteEvent = (
@@ -897,25 +955,35 @@ function gateway(env, request = fetch, options = {}) {
               e?.content?.membership === "invite",
           );
           const accept = isInviterAllowed(inviteEvent?.sender);
-          await request(
-            HOMESERVER +
-              "/_matrix/client/v3/rooms/" +
-              encodeURIComponent(roomId) +
-              (accept ? "/join" : "/leave"),
-            {
-              method: "POST",
-              headers: {
-                Authorization: "Bearer " + BOT_TOKEN,
-                "Content-Type": "application/json",
+          try {
+            const res = await request(
+              HOMESERVER +
+                "/_matrix/client/v3/rooms/" +
+                encodeURIComponent(roomId) +
+                (accept ? "/join" : "/leave"),
+              {
+                method: "POST",
+                headers: {
+                  Authorization: "Bearer " + BOT_TOKEN,
+                  "Content-Type": "application/json",
+                },
+                body: "{}",
+                redirect: "error",
+                signal: AbortSignal.timeout(5000),
               },
-              body: "{}",
-              redirect: "error",
-              signal: AbortSignal.timeout(5000),
-            },
-          ).catch(() => null);
+            );
+            const permanentClientErr =
+              res.status >= 400 && res.status < 500 && res.status !== 429;
+            if (!res.ok && !permanentClientErr) allHandled = false;
+          } catch {
+            allHandled = false;
+          }
         }
+        if (allHandled && data?.next_batch) syncSince = data.next_batch;
       } catch {
         // Ignore transient sync errors; retry on next tick.
+      } finally {
+        pollingInvites = false;
       }
     };
     inviteTimer = setInterval(pollInvites, 15000);
@@ -941,7 +1009,6 @@ function gateway(env, request = fetch, options = {}) {
 
   // Renew only after fresh Matrix membership checks, even when all widgets are closed.
   const checking = new Set();
-  let stopped = false;
   async function checkSeats(room) {
     if (checking.has(room)) return;
     checking.add(room);
@@ -1046,7 +1113,13 @@ function gateway(env, request = fetch, options = {}) {
       res.end(JSON.stringify(result));
     } catch (e) {
       res.writeHead(e.status || 503, { "Content-Type": "application/json" });
-      res.end(e.auth ? '{"error":"auth"}' : "{}");
+      res.end(
+        e.auth
+          ? '{"error":"auth"}'
+          : e.code === "occupied"
+            ? '{"error":"occupied"}'
+            : "{}",
+      );
     }
   });
   server.on("listening", () => {
@@ -1065,6 +1138,7 @@ function gateway(env, request = fetch, options = {}) {
     clearInterval(accessTimer);
     clearInterval(timer);
     if (inviteTimer) clearInterval(inviteTimer);
+    if (discoverTimer) clearInterval(discoverTimer);
     db.close();
   });
   return server;

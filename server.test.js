@@ -465,3 +465,106 @@ test("auto-accept only joins invites from INVITE_SERVERS and declines the rest",
     "!own:local/join",
   ]);
 });
+
+test("MatrixRTC parser handles relative expires duration and rejects NaN", async (t) => {
+  const now = Date.now();
+  const server = gateway({ ...env, ROOMS: "*" }, async (url) => {
+    if (url.includes("userinfo")) return Response.json({ sub: alice });
+    if (url.endsWith("/state")) {
+      return Response.json([
+        {
+          type: "org.matrix.msc3401.call.member",
+          sender: alice,
+          origin_server_ts: now - 10000,
+          state_key: "_" + alice + "_D1",
+          content: {
+            application: "m.call",
+            expires: 60000,
+          },
+        },
+        {
+          type: "org.matrix.msc3401.call.member",
+          sender: bob,
+          origin_server_ts: now - 120000,
+          state_key: "_" + bob + "_D2",
+          content: {
+            application: "m.call",
+            expires: 60000,
+          },
+        },
+        {
+          type: "m.call.member",
+          state_key: carol,
+          origin_server_ts: now,
+          content: {
+            memberships: [{ expires_ts: "not-a-number" }],
+          },
+        },
+      ]);
+    }
+    return Response.json({
+      chunk: [alice, bot].map((u) => ({
+        type: "m.room.member",
+        content: { membership: "join" },
+        event_id: "$" + u,
+        state_key: u,
+      })),
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+  const { token } = await post("openid", {
+    user: alice,
+    room: "!rtc-rel:local",
+    access_token: "alice",
+  });
+  const st = await post("status", {}, token);
+  a.equal(st.rtc.active, true);
+  a.deepEqual(st.rtc.participants, [alice]);
+});
+
+test("GameNest upstream separates internal API calls from public launch URL", async () => {
+  const seen = [];
+  const createGameNest = require("./providers/gamenest-remote");
+  const gn = createGameNest(
+    {
+      url: "https://gamenest.example.org",
+      upstream: "http://gamenest:39818",
+      token: "a".repeat(32),
+    },
+    async (url) => {
+      seen.push(url);
+      if (url.endsWith("/api/games")) {
+        return Response.json([{ id: "2048", name: "2048", min: 1, max: 4 }]);
+      }
+      if (url.endsWith("/api/rooms")) {
+        return Response.json({
+          roomId: "abc123",
+          private: true,
+          matrixSeats: true,
+          seatProtocol: 2,
+        });
+      }
+      if (url.endsWith("/launch")) {
+        return Response.json({
+          ticket: "t".repeat(36),
+          expiresAt: Date.now() + 30000,
+        });
+      }
+      return new Response(null, { status: 204 });
+    },
+  );
+  const games = await gn.discoverGames();
+  gn.acceptCatalog(games);
+  const sess = await gn.createSession({ gameId: "gn-2048", hostUser: alice });
+  const launch = await gn.issueLaunch({
+    externalId: sess.externalId,
+    gameId: "gn-2048",
+    userId: alice,
+    meta: sess.meta,
+  });
+  a.ok(seen.every((u) => u.startsWith("http://gamenest:39818/")));
+  a.ok(launch.url.startsWith("https://gamenest.example.org/game.html#"));
+  a.deepEqual(gn.frameOrigins(), ["https://gamenest.example.org"]);
+});

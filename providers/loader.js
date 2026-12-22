@@ -22,6 +22,7 @@ function loadProviders(env = {}, request = fetch) {
       type: "gamenest",
       id: "gamenest-remote",
       url: env.GAMENEST_URL,
+      upstream: env.GAMENEST_UPSTREAM || "",
       token: env.GAMENEST_TOKEN || "",
       embeddable: env.GAMENEST_EMBEDDABLE !== "false",
     });
@@ -83,7 +84,13 @@ function loadProviders(env = {}, request = fetch) {
         throw Error("Invalid or duplicate access port");
       const internal = (url, options) =>
         request(spec.upstream + url.slice(spec.url.length), options);
-      providers.push(protect(factory(spec, internal), { ...spec, port }));
+      providers.push(
+        protect(factory(spec, internal), {
+          ...spec,
+          port,
+          frameOrigin: env.ORIGIN || "",
+        }),
+      );
     } else providers.push(factory(spec, request));
   }
 

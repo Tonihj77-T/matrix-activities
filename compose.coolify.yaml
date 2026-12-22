@@ -22,6 +22,7 @@ services:
       SCRIBBL_URL: ${SCRIBBL_URL:-https://scribbl.tonihj77.de}
       SCRIBBL_UPSTREAM: http://scribble:8080
       GAMENEST_URL: ${GAMENEST_URL:-https://gamenest.tonihj77.de}
+      GAMENEST_UPSTREAM: http://gamenest:39818
       GAMENEST_TOKEN: ${GAMENEST_TOKEN:?}
       PROVIDERS: ${PROVIDERS:-}
       CALL_URL: ${CALL_URL:-}
@@ -37,9 +38,12 @@ services:
       - coolify
       - internal
     depends_on:
-      - vtt
-      - scribble
-      - gamenest
+      vtt:
+        condition: service_started
+      scribble:
+        condition: service_started
+      gamenest:
+        condition: service_healthy
     cap_drop:
       - ALL
     security_opt:
@@ -81,12 +85,25 @@ services:
     networks:
       - coolify
       - internal
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:39818/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     init: true
     restart: unless-stopped
+    pids_limit: 128
     labels:
       - traefik.enable=true
       - traefik.docker.network=coolify
@@ -105,6 +122,12 @@ services:
       - vtt-data:/var/www/virtualtabletop/save
     networks:
       - internal
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 128
     restart: unless-stopped
 
   scribble:
@@ -113,6 +136,12 @@ services:
       - "8080"
     networks:
       - internal
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 128
     restart: unless-stopped
 
 volumes:

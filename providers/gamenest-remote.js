@@ -12,15 +12,20 @@ function sanitizeId(raw, prefix) {
   return /^[a-z][a-z0-9-]{0,47}$/.test(full) ? full : null;
 }
 
-function normalizeUrl(raw) {
+function normalizeUrl(raw, allowHttp = false) {
   const parsed = new URL(raw);
-  if (parsed.protocol !== "https:" || parsed.username || parsed.password)
+  const okProto =
+    parsed.protocol === "https:" || (allowHttp && parsed.protocol === "http:");
+  if (!okProto || parsed.username || parsed.password)
     throw Error("GameNest provider requires clean https:// URL");
   return parsed.origin + parsed.pathname.replace(/\/+$/, "");
 }
 
 function createGameNestProvider(config, request = fetch) {
   const baseUrl = normalizeUrl(config.url);
+  const apiBase = config.upstream
+    ? normalizeUrl(config.upstream, true)
+    : baseUrl;
   const origin = new URL(baseUrl).origin;
   const id = config.id || "gamenest-remote";
   const prefix = config.prefix ?? "gn";
@@ -67,7 +72,7 @@ function createGameNestProvider(config, request = fetch) {
 
   async function control(id, path, body) {
     const res = await request(
-      baseUrl + "/api/rooms/" + encodeURIComponent(id) + path,
+      apiBase + "/api/rooms/" + encodeURIComponent(id) + path,
       {
         method: body ? "POST" : "DELETE",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
@@ -102,7 +107,7 @@ function createGameNestProvider(config, request = fetch) {
     frameOrigins: () => (embeddable ? [origin] : []),
     listGames: () => entries,
     async discoverGames() {
-      const res = await request(baseUrl + "/api/games", {
+      const res = await request(apiBase + "/api/games", {
         headers: authHeaders(),
         redirect: "error",
         signal: AbortSignal.timeout(5000),
@@ -125,7 +130,7 @@ function createGameNestProvider(config, request = fetch) {
     async createSession({ gameId, hostUser }) {
       const remoteGame = remoteIdMap.get(gameId) || gameId;
       const requestedCode = "mx-" + randomBytes(16).toString("base64url");
-      const res = await request(baseUrl + "/api/rooms", {
+      const res = await request(apiBase + "/api/rooms", {
         method: "POST",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -162,7 +167,7 @@ function createGameNestProvider(config, request = fetch) {
       const remoteGame = meta?.remoteGame || remoteIdMap.get(gameId) || gameId;
       if (meta?.seatProtocol === 2) {
         const res = await request(
-          baseUrl + "/api/rooms/" + encodeURIComponent(externalId) + "/launch",
+          apiBase + "/api/rooms/" + encodeURIComponent(externalId) + "/launch",
           {
             method: "POST",
             headers: { ...authHeaders(), "Content-Type": "application/json" },

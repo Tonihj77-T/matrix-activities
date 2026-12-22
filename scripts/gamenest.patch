@@ -181,7 +181,18 @@ index 8d6c9e6..1d953c2 100644
 
  // Short memorable room IDs: 3-4 char alphanumeric, easy to type & share
  function generateRoomId(minLen) {
-@@ -1744,13 +1745,25 @@ wss.on('connection', (ws) => {
+@@ -1554,6 +1555,10 @@ wss.on('connection', (ws) => {
+ 
+     // --- create_room ---
+     if (type === 'create_room') {
++      if (process.env.GAMENEST_TOKEN) {
++        ws.send(JSON.stringify({ type: 'error', message: 'Rooms must be created through Matrix Activities' }));
++        return;
++      }
+       const { game, lang } = data || {};
+       ws._agent = !!(data && data.agent); // an AI client (mcp/): thinks slowly, cannot answer seat_waiting
+       if (typeof game !== 'string' || !gameRegistry[game]) {
+@@ -1744,13 +1749,25 @@ wss.on('connection', (ws) => {
 
      // --- join_room ---
      if (type === 'join_room') {
@@ -208,7 +219,7 @@ index 8d6c9e6..1d953c2 100644
        if (currentRoom && currentRoom !== room) leaveCurrentRoom();
        // Resume an existing seat after returning to the lobby / temporary disconnect.
        const hasToken = typeof resumeToken === 'string' && !!resumeToken;
-@@ -1771,6 +1784,7 @@ wss.on('connection', (ws) => {
+@@ -1771,6 +1788,7 @@ wss.on('connection', (ws) => {
          info.hiddenAt = null;
          info._left = false;
          room.players.delete(oldWs);
@@ -216,7 +227,7 @@ index 8d6c9e6..1d953c2 100644
          room.players.set(ws, info);
          // The host's seat may have run out (or been given up) while nobody else was connected to take the role.
          const hostInfo = room.hostWS === oldWs ? info : room.players.get(room.hostWS);
-@@ -1859,7 +1873,7 @@ wss.on('connection', (ws) => {
+@@ -1859,7 +1877,7 @@ wss.on('connection', (ws) => {
          ws.send(JSON.stringify({ type: 'error', message: serverT(currentRoom, 'room_full') }));
          return;
        }

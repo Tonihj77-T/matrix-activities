@@ -13,6 +13,12 @@ if(!r.ok)throw Error();location.replace((await r.json()).path)
 module.exports = function protect(provider, config) {
   const publicOrigin = new URL(config.url).origin;
   const upstream = new URL(config.upstream);
+  const frameOrigin = config.frameOrigin
+    ? new URL(config.frameOrigin).origin
+    : "";
+  const frameCsp = frameOrigin
+    ? "frame-ancestors " + frameOrigin
+    : "frame-ancestors 'none'";
   if (
     upstream.protocol !== "http:" ||
     upstream.origin !== config.upstream ||
@@ -91,12 +97,21 @@ module.exports = function protect(provider, config) {
         res.destroy();
         return;
       }
+      const existingCsp = incoming.headers["content-security-policy"];
+      const csp = existingCsp
+        ? /frame-ancestors/i.test(existingCsp)
+          ? existingCsp.replace(/frame-ancestors[^;]*(;|$)/i, frameCsp + "$1")
+          : existingCsp + "; " + frameCsp
+        : frameCsp;
       const h = {
         ...incoming.headers,
         "cache-control": "private, no-store",
         "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": csp,
       };
       delete h.connection;
+      delete h["x-frame-options"];
       if (h["set-cookie"])
         h["set-cookie"] = h["set-cookie"].filter(
           (v) => !v.startsWith(cookie + "="),
@@ -135,6 +150,8 @@ module.exports = function protect(provider, config) {
   }
   const listener = http.createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", frameCsp);
     if (req.url === "/_seat/" && req.method === "GET") {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       return res.end(claimPage);
@@ -201,6 +218,7 @@ module.exports = function protect(provider, config) {
       if (active)
         throw Object.assign(Error("Dedicated game server occupied"), {
           status: 409,
+          code: "occupied",
         });
       active = { until: now() + 45000 };
       try {
