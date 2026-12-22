@@ -122,7 +122,7 @@ services:
     expose:
       - "8272"
     volumes:
-      - vtt-data:/var/www/virtualtabletop/save
+      - vtt-data:/app/save
     networks:
       - internal
     cap_drop:

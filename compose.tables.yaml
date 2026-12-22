@@ -28,7 +28,7 @@ services:
       file: compose.coolify.yaml
       service: vtt
     volumes:
-      - vtt2-data:/var/www/virtualtabletop/save
+      - vtt2-data:/app/save
   scribble2:
     extends:
       file: compose.coolify.yaml
