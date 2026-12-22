@@ -15,7 +15,9 @@ async function mx(path, body, account, method = "POST") {
   if (!r.ok) throw Error(path + " " + (await r.text()));
   return r.json();
 }
+let step = "init";
 async function main() {
+  step = "register-users";
   const password = crypto.randomUUID();
   const register = () =>
     mx("register", {
@@ -249,10 +251,12 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       );
       console.log("Both live MatrixRTC memberships confirmed");
     }
+    step = "widget-api-test";
     if (!real) {
       await signIn(a, 700, true);
       console.log("Cross-origin Widget API passed");
     }
+    step = "browser-signin";
     const [one, two] = await Promise.all([
       call
         ? signIn(a, 1280, false, call.contexts[0])
@@ -261,10 +265,14 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
           : signIn(a, 390),
       signIn(b, 980, false, call?.contexts[1]),
     ]);
+    step = "create-table";
     await one.getByText("Vier in einer Reihe").click();
     if (!real) {
-      one.once("dialog", (dialog) => dialog.accept());
+      step = "announce-click";
       await one.getByText("Im Raum ankündigen").click();
+      step = "announce-confirm";
+      await one.getByRole("button", { name: "Jetzt senden" }).click();
+      step = "announce-detached";
       await one.getByText("Im Raum ankündigen").waitFor({ state: "detached" });
       const history = await mx(
         "rooms/" + encodeURIComponent(room) + "/messages?dir=b&limit=10",
@@ -283,25 +291,33 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       );
       console.log("Room announcement verified");
     }
-    await two.getByText("Beitreten").click();
-    await one.getByText("Starten").click();
+    step = "join-and-start";
+    await two.getByRole("button", { name: "Beitreten", exact: true }).click();
+    await one.getByRole("button", { name: "Starten", exact: true }).click();
     await call?.check("game started");
     for (let n = 0; n < 7; n++) {
+      step = "move-" + n;
       const p = n % 2 ? two : one;
       await p.getByText("Du bist dran").waitFor();
       await p
-        .locator(".board button")
+        .locator(".c4-grid button.c4-cell")
         .nth(n % 2)
         .click();
       if (n === (real ? 3 : 2)) {
+        step = "reload-after-" + n;
         await p.getByText(/Am Zug/).waitFor();
         await p.reload();
         await call?.check("mid-game reload");
       }
     }
-    await two.getByText("Gewonnen hat " + a.user_id).waitFor();
+    step = "verify-winner";
+    const winnerShort = a.user_id.slice(1, a.user_id.indexOf(":"));
+    await two.getByText("Gewonnen hat " + winnerShort).waitFor();
     await call?.check("game won");
-    await one.getByText("Tisch schließen").click();
+    step = "close-table";
+    await one
+      .getByRole("button", { name: "Tisch schließen", exact: true })
+      .click();
     await two.getByText("Spiel auswählen").waitFor();
     await call?.check("table closed");
     console.log(
@@ -315,6 +331,12 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
   }
 }
 main().catch((e) => {
-  console.error(e);
+  console.error("Failed at step:", step, e);
+  if (process.env.GITHUB_ACTIONS === "true") {
+    const first = String(e?.message || e)
+      .replace(/[\r\n]+/g, " ")
+      .slice(0, 300);
+    console.log(`::error::synapse.cjs failed at [${step}]: ${first}`);
+  }
   process.exitCode = 1;
 });

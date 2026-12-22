@@ -365,7 +365,171 @@ test(
     assert.equal(await page.locator(".xq-token").count(), 32);
     await post("close", { id: xq.id, revision: xq.revision }, tokA);
 
+    // 5. UNO: verify UNO table, artwork, interaction (play/draw/color), mobile layout, and in-place lang switch
+    let uno = (await post("create", { game: "uno" }, tokA)).table;
+    uno = (await post("join", { id: uno.id, revision: uno.revision }, tokB))
+      .table;
+    uno = (await post("start", { id: uno.id, revision: uno.revision }, tokA))
+      .table;
+    await page.goto(
+      `${origin}/widget?roomId=${encodeURIComponent(room)}&userId=${encodeURIComponent(alice)}`,
+    );
+    await page.locator(".uno-table").waitFor();
+    assert.equal(await page.locator(".pile-draw-btn.uno-back").count(), 1);
+    assert.equal(await page.locator(".uno-discard.uno-card").count(), 1);
+    assert.equal(await page.locator(".uno-color-pill").count(), 1);
+    assert.equal(await page.locator(".uno-direction-pill").count(), 1);
+    assert.ok((await page.locator(".uno-hand .uno-card").count()) >= 7);
+
+    // Toggle language in-place and confirm persistence across reload
+    await page.locator("#lang").click();
+    await page.getByText(/Your hand/).waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("lang")), "en");
+    assert.equal(
+      await page.evaluate(() => document.documentElement.lang),
+      "en",
+    );
+    await page.reload();
+    await page.locator(".uno-table").waitFor();
+    await page.getByText(/Your hand/).waitFor();
+    await page.locator("#lang").click();
+    await page.getByText(/Deine Hand/).waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("lang")), "de");
+
+    // Perform a legal move via the real UNO UI when it's Alice's turn
+    if (uno.state.currentPlayer === 0) {
+      if (uno.state.legalActions.initialColorChoices.length) {
+        await page.locator(".uno-color-choice-btn").first().click();
+        await page.locator(".uno-event-bar").waitFor();
+      } else if (await page.locator(".pile-draw-btn:not(:disabled)").count()) {
+        await page.locator(".pile-draw-btn").click();
+        await page.waitForTimeout(200);
+      }
+    }
+    const prevSize = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    );
+    assert.equal(
+      overflow,
+      false,
+      "UNO mobile view should not overflow horizontally",
+    );
+    await page.setViewportSize(prevSize);
+    await post(
+      "close",
+      {
+        id: uno.id,
+        revision: (await post("status", { id: uno.id }, tokA)).table.revision,
+      },
+      tokA,
+    );
+
     assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  "Federated players sharing a localpart are disambiguated across seat chips and turn banners",
+  { skip: !executablePath && "Chromium not available", timeout: 20000 },
+  async (t) => {
+    const room = "!fednames:local";
+    const alice1 = "@alice:one.test";
+    const alice2 = "@alice:two.test";
+    const bot = "@bot:local";
+    const origin = "https://activities.local";
+    const server = gateway(
+      {
+        BOT_ID: bot,
+        BOT_TOKEN: "test",
+        ORIGIN: origin,
+        HOMESERVER: "https://local",
+        ISSUERS:
+          '{"local":"https://local","one.test":"https://one.test","two.test":"https://two.test"}',
+        FRAMES: "https://client.local",
+        ROOMS: room,
+        DB: ":memory:",
+      },
+      async (url) =>
+        url.includes("userinfo")
+          ? Response.json({ sub: url.endsWith("a1") ? alice1 : alice2 })
+          : Response.json({
+              chunk: [alice1, alice2, bot].map((u) => ({
+                type: "m.room.member",
+                content: { membership: "join" },
+                event_id: "$" + u,
+                state_key: u,
+              })),
+            }),
+      { accessEphemeral: true },
+    );
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const localOrigin = "http://127.0.0.1:" + server.address().port;
+    const browser = await chromium.launch({
+      executablePath,
+      args: ["--no-sandbox"],
+    });
+    t.after(async () => {
+      await browser.close();
+      server.close();
+    });
+    const post = async (action, body, tok = "") => {
+      const res = await fetch(localOrigin + "/api/v1/" + action, {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          authorization: "Bearer " + tok,
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.ok, true, action + " failed with " + res.status);
+      return res.json();
+    };
+    const tok1 = (
+      await post("openid", { room, user: alice1, access_token: "a1" })
+    ).token;
+    const tok2 = (
+      await post("openid", { room, user: alice2, access_token: "a2" })
+    ).token;
+    let tbl = (await post("create", { game: "tictactoe" }, tok1)).table;
+    tbl = (await post("join", { id: tbl.id, revision: tbl.revision }, tok2))
+      .table;
+    tbl = (await post("start", { id: tbl.id, revision: tbl.revision }, tok1))
+      .table;
+    tbl = (
+      await post(
+        "move",
+        { id: tbl.id, revision: tbl.revision, row: 0, col: 0 },
+        tok1,
+      )
+    ).table;
+
+    const context = await browser.newContext();
+    await context.route("https://activities.local/**", async (route) => {
+      const req = route.request();
+      const res = await fetch(req.url().replace(origin, localOrigin), {
+        method: req.method(),
+        headers: req.headers(),
+        body: req.postData() || undefined,
+      });
+      await route.fulfill({
+        status: res.status,
+        headers: Object.fromEntries(res.headers.entries()),
+        body: Buffer.from(await res.arrayBuffer()),
+      });
+    });
+    const page = await context.newPage();
+    await page.addInitScript(
+      ({ storeKey, tok }) => window.sessionStorage.setItem(storeKey, tok),
+      { storeKey: "session" + JSON.stringify([room, alice1]), tok: tok1 },
+    );
+    await page.goto(
+      `${origin}/widget?roomId=${encodeURIComponent(room)}&userId=${encodeURIComponent(alice1)}`,
+    );
+    await page.getByText("alice (one.test) (du)").waitFor();
+    await page.getByText("Am Zug: alice (two.test)").waitFor();
   },
 );
 

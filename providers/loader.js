@@ -14,6 +14,20 @@ const FACTORIES = {
   http: createHttpProvider,
 };
 
+function parseInstances(raw, name) {
+  if (!raw) return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw Error("Provider configuration: invalid " + name + " JSON");
+  }
+  if (!Array.isArray(parsed)) {
+    throw Error("Provider configuration: " + name + " must be a JSON array");
+  }
+  return parsed;
+}
+
 function loadProviders(env = {}, request = fetch) {
   const providers = [...local];
   const specs = [];
@@ -37,7 +51,7 @@ function loadProviders(env = {}, request = fetch) {
       id: "virtualtabletop",
       url: env.VTT_URL,
       upstream: env.VTT_UPSTREAM,
-      instances: JSON.parse(env.VTT_INSTANCES || "[]"),
+      instances: parseInstances(env.VTT_INSTANCES, "VTT_INSTANCES"),
       port: 3001,
       embeddable: env.VTT_EMBEDDABLE !== "false",
     });
@@ -48,7 +62,7 @@ function loadProviders(env = {}, request = fetch) {
       id: "scribbl",
       url: env.SCRIBBL_URL,
       upstream: env.SCRIBBL_UPSTREAM,
-      instances: JSON.parse(env.SCRIBBL_INSTANCES || "[]"),
+      instances: parseInstances(env.SCRIBBL_INSTANCES, "SCRIBBL_INSTANCES"),
       port: 3002,
       embeddable: env.SCRIBBL_EMBEDDABLE !== "false",
     });

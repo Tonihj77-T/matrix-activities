@@ -72,7 +72,8 @@ function extractRtcParticipants(events, now = Date.now()) {
           typeof ev.sender === "string" && ev.sender.startsWith("@")
             ? ev.sender
             : typeof ev.state_key === "string"
-              ? ev.state_key.replace(/^_/, "").split("_")[0]
+              ? ev.state_key.match(/^_?(@[^:]+:[^_]+)/)?.[1] ||
+                ev.state_key.replace(/^_/, "").split("_")[0]
               : "";
         if (uid.startsWith("@")) participants.add(uid);
       }
@@ -137,17 +138,18 @@ function gateway(env, request = fetch, options = {}) {
     .split(/[\s,]+/)
     .filter(Boolean);
   const isInviterAllowed = (sender) => {
-    if (typeof sender !== "string" || !sender.startsWith("@")) return false;
+    if (typeof sender !== "string" || !/^@[^:\s]+:[^\s]+$/.test(sender))
+      return false;
     const colon = sender.indexOf(":");
-    if (colon < 2) return false;
     const server = sender.slice(colon + 1).toLowerCase();
-    return inviteServers.some((pattern) =>
-      pattern === "*"
-        ? true
-        : pattern.startsWith("*.")
-          ? server.endsWith(pattern.slice(1))
-          : server === pattern,
-    );
+    return inviteServers.some((pattern) => {
+      if (pattern === "*") return true;
+      if (pattern.startsWith("*.")) {
+        const suffix = pattern.slice(1);
+        return server.endsWith(suffix) && server.length > suffix.length;
+      }
+      return server === pattern;
+    });
   };
 
   const frameSrcList = [
@@ -166,6 +168,7 @@ function gateway(env, request = fetch, options = {}) {
   const db = new DatabaseSync(env.DB || "activities.db");
   db.exec(
     `PRAGMA journal_mode=WAL;
+     PRAGMA busy_timeout=5000;
      CREATE TABLE IF NOT EXISTS keys(k TEXT PRIMARY KEY, kind TEXT, data TEXT, expiry INTEGER);
      CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, room TEXT NOT NULL, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, expiry INTEGER NOT NULL);
      CREATE INDEX IF NOT EXISTS idx_sessions_room ON sessions(room, expiry);`,
@@ -229,8 +232,13 @@ function gateway(env, request = fetch, options = {}) {
       .prepare("DELETE FROM sessions WHERE expiry<=? RETURNING data")
       .all(now);
     for (const row of expired) {
-      const t = JSON.parse(row.data);
-      if (t.remote?.started)
+      let t;
+      try {
+        t = JSON.parse(row.data);
+      } catch {
+        continue;
+      }
+      if (t?.remote?.started)
         registry
           .get(t.game)
           ?.provider.closeSession({
@@ -248,8 +256,14 @@ function gateway(env, request = fetch, options = {}) {
       "SELECT data FROM sessions WHERE json_extract(data,'$.remote.started')=1",
     )
     .iterate()) {
-    const t = JSON.parse(row.data);
-    registry.get(t.game)?.provider.restoreSession?.(t.remote);
+    try {
+      const t = JSON.parse(row.data);
+      registry.get(t?.game)?.provider.restoreSession?.(t.remote);
+    } catch {
+      console.warn(
+        "Skipped restoring a saved remote session due to invalid data or missing slot.",
+      );
+    }
   }
 
   const hasDiscoverable = registry.providers.some(
@@ -360,11 +374,17 @@ function gateway(env, request = fetch, options = {}) {
         signal: AbortSignal.timeout(5000),
       },
     );
-    check(
-      encryption.status === 404 &&
-        (await encryption.json()).errcode === "M_NOT_FOUND",
-      412,
-    );
+    if (encryption.ok) {
+      await encryption.body?.cancel?.().catch(() => null);
+      check(false, 412);
+    }
+    if (encryption.status === 404) {
+      const body = await encryption.json().catch(() => null);
+      check(body?.errcode === "M_NOT_FOUND", 502);
+      return;
+    }
+    await encryption.body?.cancel?.().catch(() => null);
+    check(false, 502);
   }
 
   const notices = env.ROOM_NOTICES === "true";
@@ -628,7 +648,7 @@ function gateway(env, request = fetch, options = {}) {
       check(
         isRoomAllowed(room) &&
           typeof user === "string" &&
-          /^@[^:]+:.+$/.test(user),
+          /^@[^:\s]+:[^\s]+$/.test(user),
         403,
       );
       if (action === "openid") {
@@ -644,7 +664,7 @@ function gateway(env, request = fetch, options = {}) {
           b.access_token,
         );
         check(profile && profile.sub === user, 401);
-        issue("used", {}, 86400, b.access_token);
+        issue("used", {}, 86400, "used:" + b.access_token);
         return login({ user, room, join });
       }
       const join = (await members(room)).get(user);
@@ -662,17 +682,22 @@ function gateway(env, request = fetch, options = {}) {
         JSON.stringify({ types: ["m.room.message"], senders: [user] }),
       );
       const { chunk } = await get(
-        roomUrl(room) + "/messages?dir=b&limit=10&filter=" + filter,
+        roomUrl(room) + "/messages?dir=b&limit=50&filter=" + filter,
       );
-      check(
-        chunk.some(
+      if (
+        !Array.isArray(chunk) ||
+        !chunk.some(
           (e) =>
-            e.sender === user &&
-            e.type === "m.room.message" &&
-            e.content.body === command,
-        ),
-        409,
-      );
+            e?.sender === user &&
+            e?.type === "m.room.message" &&
+            e?.content?.body === command,
+        )
+      ) {
+        throw Object.assign(new Error("Rejected"), {
+          status: 409,
+          code: "challenge_missing",
+        });
+      }
       if ((await members(room)).get(user) !== join) authFail(403);
       lookup("proof", b.proof, true);
       return login({ user, room, join });
@@ -752,10 +777,13 @@ function gateway(env, request = fetch, options = {}) {
         !current?.players.includes(user) ||
         current.remote?.externalId !== selected.remote.externalId
       ) {
-        await adapter.provider.revokeParticipant({
-          externalId: selected.remote.externalId,
-          userId: user,
-        });
+        await adapter.provider
+          .revokeParticipant({
+            sessionId: selected.id,
+            externalId: selected.remote.externalId,
+            userId: user,
+          })
+          .catch(() => null);
         authFail(403);
       }
       return validateLaunchResult(launch, adapter.provider);
@@ -1104,8 +1132,6 @@ function gateway(env, request = fetch, options = {}) {
           .filter(Boolean);
         if (parts.length) return parts[parts.length - 1];
       }
-      const realIp = req.headers["x-real-ip"];
-      if (typeof realIp === "string" && realIp.trim()) return realIp.trim();
     }
     return req.socket.remoteAddress;
   }
@@ -1144,6 +1170,7 @@ function gateway(env, request = fetch, options = {}) {
       void checkSeats(room);
   }, options.seatIntervalMs ?? 10000);
   accessTimer.unref();
+  const MAX_LIMIT_KEYS = 8192;
   const limits = new Map();
   const timer = setInterval(() => {
     limits.clear();
@@ -1181,10 +1208,11 @@ function gateway(env, request = fetch, options = {}) {
           ),
         );
       }
+      const contentType = req.headers["content-type"] || "";
       check(
         req.method === "POST" &&
           req.headers.origin === ORIGIN &&
-          req.headers["content-type"] === "application/json",
+          /^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(contentType),
         403,
       );
       const action = path.match(/^\/api\/v1\/([a-z]+)$/)?.[1];
@@ -1196,13 +1224,18 @@ function gateway(env, request = fetch, options = {}) {
       const ip = clientIp(req);
       const bucket = (auth ? "auth:" : "api:") + ip;
       const count = (limits.get(bucket) || 0) + 1;
+      if (limits.has(bucket)) limits.delete(bucket);
+      else if (limits.size >= MAX_LIMIT_KEYS)
+        limits.delete(limits.keys().next().value);
       limits.set(bucket, count);
       check(count <= (auth ? 60 : 3000), 429);
       let raw = "";
+      let bytes = 0;
       req.setEncoding("utf8");
       for await (const s of req) {
+        bytes += Buffer.byteLength(s, "utf8");
+        check(bytes <= 8192, 413);
         raw += s;
-        check(raw.length <= 8192, 413);
       }
       let b;
       try {
@@ -1221,7 +1254,9 @@ function gateway(env, request = fetch, options = {}) {
           ? '{"error":"auth"}'
           : e.code === "occupied"
             ? '{"error":"occupied"}'
-            : "{}",
+            : e.code === "challenge_missing"
+              ? '{"error":"challenge_missing"}'
+              : "{}",
       );
     }
   });

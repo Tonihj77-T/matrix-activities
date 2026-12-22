@@ -714,3 +714,140 @@ test("SQLite restart reserves both VTT instances before the first membership ref
     "second.example.org",
   );
 });
+
+test("MatrixRTC parser extracts MXIDs containing underscores from state_key fallback", async (t) => {
+  const dana = "@dana_smith:local";
+  const eve = "@eve_jones:local";
+  const server = gateway({ ...env, ROOMS: "*" }, async (url) => {
+    if (url.includes("userinfo")) return Response.json({ sub: alice });
+    if (url.includes("/sync?")) {
+      return Response.json({
+        rooms: {
+          join: {
+            "!rtc-under:local": {
+              state: {
+                events: [
+                  {
+                    type: "org.matrix.msc3401.call.member",
+                    state_key: "_" + dana + "_DEV1",
+                    content: {
+                      application: "m.call",
+                      expires_ts: Date.now() + 60000,
+                    },
+                  },
+                  {
+                    type: "org.matrix.msc3401.call.member",
+                    state_key: eve + "_DEV2",
+                    content: {
+                      application: "m.call",
+                      expires_ts: Date.now() + 60000,
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+    }
+    return Response.json({
+      chunk: [alice, bot].map((u) => ({
+        type: "m.room.member",
+        content: { membership: "join" },
+        event_id: "$" + u,
+        state_key: u,
+      })),
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+  const { token } = await post("openid", {
+    user: alice,
+    room: "!rtc-under:local",
+    access_token: "alice",
+  });
+  const st = await post("status", {}, token);
+  a.equal(st.rtc.active, true);
+  a.deepEqual(st.rtc.participants.sort(), [dana, eve].sort());
+});
+
+test("requirePlainRoom returns 502 on upstream errors and INVITE_SERVERS rejects leading-dot wildcard spoofs", async (t) => {
+  let encStatus = 500;
+  let encBody = { errcode: "M_UNKNOWN" };
+  const calls = [];
+  const server = gateway(
+    {
+      ...env,
+      ROOMS: "*",
+      AUTO_ACCEPT_INVITES: "true",
+      INVITE_SERVERS: "*.example.org",
+    },
+    async (url, opts) => {
+      if (url.includes("/sync")) {
+        return Response.json({
+          next_batch: "s1",
+          rooms: {
+            invite: {
+              "!ok:example.org": {
+                invite_state: {
+                  events: [
+                    {
+                      type: "m.room.member",
+                      state_key: bot,
+                      sender: "@alice:sub.example.org",
+                      content: { membership: "invite" },
+                    },
+                  ],
+                },
+              },
+              "!bad:example.org": {
+                invite_state: {
+                  events: [
+                    {
+                      type: "m.room.member",
+                      state_key: bot,
+                      sender: "@evil:.example.org",
+                      content: { membership: "invite" },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      }
+      if (url.includes("/state/m.room.encryption")) {
+        return Response.json(encBody, { status: encStatus });
+      }
+      if (url.includes("/members")) {
+        return Response.json({
+          chunk: [alice, bot].map((u) => ({
+            type: "m.room.member",
+            content: { membership: "join" },
+            event_id: "$" + u,
+            state_key: u,
+          })),
+        });
+      }
+      if (opts?.method === "POST" && url.includes("/rooms/")) calls.push(url);
+      return Response.json({});
+    },
+  );
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  for (let i = 0; i < 50 && calls.length < 2; i++)
+    await new Promise((r) => setTimeout(r, 10));
+  a.deepEqual(
+    calls.map((u) => decodeURIComponent(u.split("/rooms/")[1])).sort(),
+    ["!bad:example.org/leave", "!ok:example.org/join"],
+  );
+  const post = makePoster(server);
+  await post("challenge", { user: alice, room: "!plain:local" }, "", 502);
+  encStatus = 404;
+  encBody = {};
+  await post("challenge", { user: alice, room: "!plain:local" }, "", 502);
+  encStatus = 200;
+  encBody = { algorithm: "m.megolm.v1.aes-sha2" };
+  await post("challenge", { user: alice, room: "!plain:local" }, "", 412);
+});

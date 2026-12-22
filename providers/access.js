@@ -1,7 +1,12 @@
 // One dedicated upstream per provider. The upstream must have no public listener.
 const http = require("node:http");
-const { randomBytes } = require("node:crypto");
+const { randomBytes, createHash, timingSafeEqual } = require("node:crypto");
 const secret = () => randomBytes(32).toString("base64url");
+const digest = (v) => createHash("sha256").update(String(v)).digest();
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  return timingSafeEqual(digest(a), digest(b));
+}
 const storageScript = require("node:fs").readFileSync(
   require.resolve("./frame-storage.js"),
 );
@@ -64,7 +69,7 @@ module.exports = function protect(provider, config) {
       .find((x) => x.startsWith(cookie + "="))
       ?.slice(cookie.length + 1);
     if (!value) return;
-    return [...seats.values()].find((s) => s.key === value);
+    return [...seats.values()].find((s) => safeEqual(s.key, value));
   }
   function proxy(req, res, head, seat) {
     const upgrade = head !== undefined;
@@ -94,8 +99,7 @@ module.exports = function protect(provider, config) {
       ? [...seat.gameCookies]
           .map(([key, value]) => key + "=" + value)
           .join("; ")
-      : req.headers.cookie
-          .split(/;\s*/)
+      : (req.headers.cookie?.split(/;\s*/) || [])
           .filter((x) => !x.startsWith(cookie + "="))
           .join("; ");
     if (cookies) headers.cookie = cookies;
@@ -106,30 +110,37 @@ module.exports = function protect(provider, config) {
       path: req.url,
       headers,
     });
+    if (!upgrade) out.setTimeout(65000, () => out.destroy());
     seat.connections.add(out);
     res.once("close", () => {
       seat.connections.delete(out);
       out.destroy();
     });
+    res.on("error", () => out.destroy());
+    req.on("error", () => out.destroy());
     out.on("error", () => res.destroy());
     out.on("response", (incoming) => {
+      incoming.on("error", () => res.destroy());
       if (upgrade) {
         incoming.destroy();
         res.destroy();
         return;
       }
-      const csp = (incoming.headers["content-security-policy"] || "")
-        .split(",")
-        .map((policy) =>
-          [
-            ...policy
-              .split(";")
-              .map((d) => d.trim())
-              .filter((d) => d && !/^frame-ancestors(?:\s|$)/i.test(d)),
-            frameCsp,
-          ].join("; "),
-        )
-        .join(", ");
+      const csp =
+        (incoming.headers["content-security-policy"] || "")
+          .split(",")
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .map((policy) =>
+            [
+              ...policy
+                .split(";")
+                .map((d) => d.trim())
+                .filter((d) => d && !/^frame-ancestors(?:\s|$)/i.test(d)),
+              frameCsp,
+            ].join("; "),
+          )
+          .join(", ") || frameCsp;
       const h = {
         ...incoming.headers,
         "cache-control": "private, no-store",
@@ -141,7 +152,11 @@ module.exports = function protect(provider, config) {
       delete h["x-frame-options"];
       if (seat.gameCookies && h["set-cookie"]) {
         for (const raw of h["set-cookie"]) {
-          const [name, value] = raw.split(";")[0].split("=");
+          const pair = raw.split(";")[0];
+          const eq = pair.indexOf("=");
+          if (eq < 1) continue;
+          const name = pair.slice(0, eq).trim();
+          const value = pair.slice(eq + 1).trim();
           if (
             ["usersession", "lobby-id"].includes(name) &&
             /^[a-zA-Z0-9_-]+$/.test(value)
@@ -173,9 +188,10 @@ module.exports = function protect(provider, config) {
           incoming.off("data", prefix);
           incoming.off("end", flush);
           flush();
-          incoming.pipe(res);
+          if (!res.destroyed) incoming.pipe(res);
         }
         function flush() {
+          if (res.destroyed) return;
           const body = Buffer.concat(first);
           const preamble =
             body.toString("latin1", 0, 256).match(/^\s*<!DOCTYPE html>/i)?.[0]
@@ -242,7 +258,9 @@ module.exports = function protect(provider, config) {
         return deny();
       const seat = [...seats.values()].find(
         (s) =>
-          s.ticket && s.expiresAt > now() && req.headers["x-seat"] === s.ticket,
+          s.ticket &&
+          s.expiresAt > now() &&
+          safeEqual(req.headers["x-seat"], s.ticket),
       );
       if (!seat) return deny();
       seat.ticket = null;

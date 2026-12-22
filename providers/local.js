@@ -43,7 +43,23 @@ function adapt(id, version, manifest, load) {
     },
     move(game, state, seat, input) {
       const { renderer, columns } = metadata.get(game);
-      const { row, col, from, promote, cardIndex, cardId, suit, draw } = input;
+      const {
+        row,
+        col,
+        from,
+        promote,
+        cardIndex,
+        cardId,
+        suit,
+        color,
+        draw,
+        pass,
+        uno,
+        catchUno,
+        callUno,
+        acceptWild4,
+        challengeWild4,
+      } = input;
       let move;
       switch (renderer) {
         case "pairs":
@@ -52,6 +68,19 @@ function adapt(id, version, manifest, load) {
           break;
         case "shedding":
           move = { cardId, suit, draw };
+          break;
+        case "uno":
+          move = {
+            cardId,
+            color,
+            draw,
+            pass,
+            uno,
+            catchUno,
+            callUno,
+            acceptWild4,
+            challengeWild4,
+          };
           break;
         case "chess":
         case "draughts":
@@ -86,10 +115,34 @@ function adapt(id, version, manifest, load) {
       if (state.messages) state.messages = [];
       return true;
     },
+    onLeave(game, state, seat) {
+      const engine = modules.get(game);
+      if (typeof engine.onLeave === "function") engine.onLeave(state, seat);
+    },
     skipTurn(game, state, seat) {
       const engine = modules.get(game);
       const { renderer } = metadata.get(game);
       if (state.winner !== null || state.currentPlayer !== seat) return false;
+      if (renderer === "uno") {
+        const view = engine.playerView(state, seat);
+        const actions = view.legalActions;
+        const skipOpts = { preserveVulnerability: true };
+        if (actions?.initialColorChoices?.length) {
+          if (
+            engine.handleMove(
+              { color: actions.initialColorChoices[0] },
+              state,
+              seat,
+              skipOpts,
+            ) !== null
+          )
+            return false;
+        }
+        return (
+          typeof engine.passAbandoned === "function" &&
+          engine.passAbandoned(state, seat)
+        );
+      }
       if (renderer === "shedding") {
         const view = engine.playerView(state, seat);
         if (view.legalActions?.initialSuitChoices?.length) {
@@ -129,7 +182,8 @@ function adapt(id, version, manifest, load) {
       const engine = modules.get(game),
         { renderer, publicGrid, columns } = metadata.get(game);
       const { currentPlayer, winner } = state;
-      if (renderer === "pairs")
+      if (renderer === "pairs") {
+        const safePairs = engine.playerView(state, seat);
         return {
           currentPlayer,
           winner,
@@ -138,7 +192,10 @@ function adapt(id, version, manifest, load) {
           loser: state.loser,
           hand: state.hands[seat],
           target: engine.drawTarget(state, seat),
+          lastDraw: safePairs.lastDraw || null,
+          lastDiscards: safePairs.lastDiscards || null,
         };
+      }
       if (publicGrid) {
         const board = columns
           ? Array.from({ length: state.board.length / columns }, (_, i) =>
@@ -319,6 +376,14 @@ module.exports = [
         category: "board",
         license: "Apache-2.0",
         renderer: "draughts",
+        duration: "15 min",
+      },
+      {
+        id: "uno",
+        title: { de: "UNO", en: "UNO" },
+        category: "cards",
+        license: "Apache-2.0",
+        renderer: "uno",
         duration: "15 min",
       },
     ],

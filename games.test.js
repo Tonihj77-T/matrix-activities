@@ -86,12 +86,43 @@ for (const { id: game } of catalog)
         play(view(t, t.players[t.state.currentPlayer]).state.legalMoves[0]);
       a.notEqual(t.state.winner, null);
     }
+    if (game === "uno") {
+      for (let n = 0; n < 1500 && t.state.winner === null; n++) {
+        const s = view(t, t.players[t.state.currentPlayer]).state;
+        a.equal(s.drawPile, undefined);
+        a.equal(s.discardPile, undefined);
+        a.equal(s.hands, undefined);
+        if (s.pendingWild4) a.equal(s.pendingWild4.offenderHadColor, undefined);
+        const la = s.legalActions;
+        if (la.initialColorChoices.length) {
+          play({ color: la.initialColorChoices[0] });
+        } else if (la.canChallengeWild4 || la.canAcceptWild4) {
+          play({ acceptWild4: true });
+        } else if (la.playOptions.length) {
+          const opt = la.playOptions[0];
+          play({
+            cardId: opt.cardId,
+            color: opt.calledColors[0],
+            uno: s.hand.length === 2,
+          });
+        } else if (la.canDraw) {
+          play({ draw: true });
+        } else {
+          play({ pass: true });
+        }
+      }
+      a.notEqual(t.state.winner, null);
+    }
     if (game === "oldmaid") {
       for (let n = 0; n < 2000 && t.state.winner === null; n++) {
         const s = view(t, "a").state;
         a.deepEqual(s.hand, t.state.hands[0]);
         a.equal(s.hands, undefined);
-        a.equal(s.lastDraw, undefined);
+        if (s.lastDraw) {
+          const sees = s.lastDraw.from === 0 || s.lastDraw.to === 0;
+          if (sees) a.ok(s.lastDraw.card);
+          else a.equal(s.lastDraw.card, null);
+        }
         play({
           cardIndex: require("node:crypto").randomInt(
             t.state.hands[
@@ -135,4 +166,510 @@ test("rematch rotates starting player and resets finished local games", () => {
   a.equal(t.state.winner, null);
   a.equal(t.state.currentPlayer, 0);
   a.equal(view(t, "b").state.lastMove, null);
+});
+
+test("UNO enforces 108-card deck, 2p reverse-as-skip, draw-then-play, UNO catch, Wild+4 challenge privacy, and 3p leave skip", () => {
+  const uno = require("./providers/builtin/uno");
+  a.equal(uno.createDeck().length, 108);
+
+  // 2-player Reverse acts as Skip
+  const s = uno.createState();
+  s.drawPile = [
+    { id: "d1", color: "red", value: "5" },
+    { id: "d2", color: "green", value: "2" },
+    { id: "d3", color: "yellow", value: "9" },
+    { id: "d4", color: "blue", value: "1" },
+    { id: "d5", color: "red", value: "6" },
+    { id: "d6", color: "green", value: "7" },
+    { id: "d7", color: "blue", value: "8" },
+  ];
+  s.discardPile = [{ id: "top", color: "red", value: "1" }];
+  s.currentColor = "red";
+  s.hands = [
+    [
+      { id: "a1", color: "red", value: "reverse" },
+      { id: "a2", color: "blue", value: "3" },
+    ],
+    [
+      { id: "b1", color: "yellow", value: "4" },
+      { id: "b2", color: "green", value: "5" },
+    ],
+  ];
+  s.handSizes = [2, 2];
+  s.unoCalled = [false, false];
+  a.equal(uno.handleMove({ cardId: "a1" }, s, 0), null); // forgot UNO -> vulnerable!
+  a.equal(s.currentPlayer, 0); // reverse acts as skip in 2p
+  a.equal(s.unoVulnerable, 0);
+  a.equal(uno.handleMove({ callUno: true }, s, 0), null); // self-calls before caught
+  a.equal(s.unoCalled[0], true);
+  a.equal(s.unoVulnerable, null);
+
+  // 3-player Wild+4 challenge (bluff caught -> offender draws 4, target keeps turn)
+  const w = uno.createState();
+  w.drawPile = [
+    { id: "d1", color: "red", value: "1" },
+    { id: "d2", color: "blue", value: "2" },
+    { id: "d3", color: "green", value: "3" },
+    { id: "d4", color: "yellow", value: "4" },
+    { id: "d5", color: "red", value: "5" },
+    { id: "d6", color: "blue", value: "6" },
+    { id: "d7", color: "green", value: "7" },
+  ];
+  w.discardPile = [{ id: "top", color: "red", value: "2" }];
+  w.currentColor = "red";
+  w.hands = [
+    [
+      { id: "a1", color: "wild", value: "wild4" },
+      { id: "a2", color: "red", value: "9" }, // bluff! holds red
+    ],
+    [
+      { id: "b1", color: "blue", value: "4" },
+      { id: "b2", color: "green", value: "5" },
+    ],
+    [
+      { id: "c1", color: "yellow", value: "6" },
+      { id: "c2", color: "green", value: "7" },
+    ],
+  ];
+  w.handSizes = [2, 2, 2];
+  w.unoCalled = [false, false, false];
+  a.equal(uno.handleMove({ cardId: "a1", color: "blue" }, w, 0), null);
+  a.equal(w.phase, "challenge-wild4");
+  a.equal(w.currentPlayer, 1);
+  // Privacy: offenderHadColor must never leak to any player view.
+  a.equal(uno.playerView(w, 1).pendingWild4.offenderHadColor, undefined);
+  a.equal(uno.playerView(w, 2).pendingWild4.offenderHadColor, undefined);
+  // Catch missed UNO before resolving challenge (doesn't consume turn!)
+  a.equal(uno.handleMove({ catchUno: true }, w, 1), null);
+  a.equal(w.hands[0].length, 3);
+  a.equal(w.currentPlayer, 1);
+  a.equal(w.phase, "challenge-wild4");
+  // Challenge the Wild+4 bluff: seat 0 draws 4, seat 1 keeps turn, color reverts!
+  a.equal(uno.handleMove({ challengeWild4: true }, w, 1), null);
+  a.equal(w.hands[0].length, 7);
+  a.equal(w.currentPlayer, 1);
+  a.equal(w.currentColor, "red");
+  a.equal(w.lastEvent.color, "red");
+  a.equal(w.phase, "play");
+
+  // 2-player out-of-turn catchUno on Skip / Reverse / Draw 2
+  let t2 = act(null, "a", { action: "create", game: "uno" });
+  const do2 = (u, action, b = {}) => {
+    t2 = act(t2, u, { id: t2.id, revision: t2.revision, action, ...b });
+  };
+  do2("b", "join");
+  do2("a", "start");
+  t2.state.drawPile = [
+    { id: "d1", color: "red", value: "5" },
+    { id: "d2", color: "green", value: "2" },
+    { id: "d3", color: "yellow", value: "9" },
+    { id: "d4", color: "blue", value: "1" },
+  ];
+  t2.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  t2.state.currentColor = "red";
+  t2.state.phase = "play";
+  t2.state.currentPlayer = 0;
+  t2.state.hands = [
+    [
+      { id: "a1", color: "red", value: "skip" },
+      { id: "a2", color: "blue", value: "3" },
+    ],
+    [
+      { id: "b1", color: "yellow", value: "4" },
+      { id: "b2", color: "green", value: "5" },
+    ],
+  ];
+  t2.state.handSizes = [2, 2];
+  t2.state.unoCalled = [false, false];
+  t2.state.unoVulnerable = null;
+  do2("a", "move", { cardId: "a1" }); // skips b -> still a's turn, vulnerable!
+  a.equal(t2.state.currentPlayer, 0);
+  a.equal(view(t2, "b").state.legalActions.canCatchUno, true);
+  do2("b", "move", { catchUno: true }); // b catches a out of turn!
+  a.equal(t2.state.hands[0].length, 3);
+  a.equal(t2.state.unoVulnerable, null);
+  a.equal(t2.state.currentPlayer, 0);
+
+  // Finishing on Wild+4 draws 4 for next player before computing winPoints/scores
+  const fin = uno.createState();
+  fin.drawPile = [
+    { id: "d1", color: "green", value: "9" },
+    { id: "d2", color: "yellow", value: "8" },
+    { id: "d3", color: "blue", value: "7" },
+    { id: "d4", color: "red", value: "6" },
+  ];
+  fin.discardPile = [{ id: "top", color: "red", value: "2" }];
+  fin.currentColor = "red";
+  fin.hands = [
+    [{ id: "a1", color: "wild", value: "wild4" }],
+    [{ id: "b1", color: "blue", value: "5" }],
+  ];
+  fin.handSizes = [1, 1];
+  fin.unoCalled = [true, true];
+  a.equal(uno.handleMove({ cardId: "a1", color: "blue" }, fin, 0), null);
+  a.equal(fin.winner, 0);
+  a.equal(fin.hands[1].length, 5);
+  a.equal(fin.scores[0], 0);
+  a.equal(fin.scores[1], 5 + 6 + 7 + 8 + 9);
+  a.equal(uno.playerView(fin, 0).winPoints, 35);
+  a.deepEqual(uno.playerView(fin, 0).scores, [0, 35]);
+
+  // Draw-then-play pass + recyclableCount when draw pile is empty
+  const dp = uno.createState();
+  dp.drawPile = [{ id: "d1", color: "red", value: "7" }];
+  dp.discardPile = [
+    { id: "old1", color: "green", value: "2" },
+    { id: "old2", color: "blue", value: "3" },
+    { id: "top", color: "red", value: "4" },
+  ];
+  dp.currentColor = "red";
+  dp.hands = [
+    [{ id: "a1", color: "yellow", value: "9" }],
+    [{ id: "b1", color: "blue", value: "1" }],
+  ];
+  dp.handSizes = [1, 1];
+  dp.unoCalled = [true, true];
+  a.equal(uno.handleMove({ draw: true }, dp, 0), null);
+  a.equal(dp.phase, "drawn");
+  a.equal(dp.drawnCardId, "d1");
+  a.equal(uno.playerView(dp, 0).stockCount, 0);
+  a.equal(uno.playerView(dp, 0).recyclableCount, 2);
+  a.equal(uno.playerView(dp, 0).legalActions.canDraw, false);
+  a.equal(uno.playerView(dp, 0).legalActions.canPass, true);
+  a.equal(uno.handleMove({ pass: true }, dp, 0), null);
+  a.equal(dp.currentPlayer, 1);
+  a.equal(dp.phase, "play");
+  a.equal(uno.playerView(dp, 1).legalActions.canDraw, true);
+
+  // 3-player leave resilience via games.js skips departed player cleanly
+  let t = act(null, "a", { action: "create", game: "uno" });
+  const doIt = (u, action, b = {}) => {
+    t = act(t, u, { id: t.id, revision: t.revision, action, ...b });
+  };
+  doIt("b", "join");
+  doIt("c", "join");
+  doIt("a", "start");
+  doIt("a", "leave");
+  a.equal(t.state.winner, null);
+  a.notEqual(t.state.currentPlayer, 0);
+  a.equal(t.host, "b");
+  a.deepEqual(t.left, ["a"]);
+
+  // 10-player UNO game completes cleanly with full card conservation
+  let big = act(null, "p0", { action: "create", game: "uno" });
+  for (let i = 1; i < 10; i++) {
+    big = act(big, "p" + i, {
+      id: big.id,
+      revision: big.revision,
+      action: "join",
+    });
+  }
+  big = act(big, "p0", { id: big.id, revision: big.revision, action: "start" });
+  a.equal(big.players.length, 10);
+  for (let n = 0; n < 3000 && big.state.winner === null; n++) {
+    const u = big.players[big.state.currentPlayer];
+    const s = view(big, u).state;
+    const la = s.legalActions;
+    const move = la.initialColorChoices.length
+      ? { color: la.initialColorChoices[0] }
+      : la.canAcceptWild4
+        ? { acceptWild4: true }
+        : la.playOptions.length
+          ? {
+              cardId: la.playOptions[0].cardId,
+              color: la.playOptions[0].calledColors[0],
+              uno: s.hand.length === 2,
+            }
+          : la.canDraw
+            ? { draw: true }
+            : { pass: true };
+    big = act(big, u, {
+      id: big.id,
+      revision: big.revision,
+      action: "move",
+      ...move,
+    });
+  }
+  a.notEqual(big.state.winner, null);
+  big = act(big, "p0", {
+    id: big.id,
+    revision: big.revision,
+    action: "rematch",
+  });
+  a.equal(big.state.winner, null);
+  a.equal(big.players[0], "p1");
+
+  // Empty-deck deadlock resolves by lowest hand points (and draws on tie)
+  const deadWin = uno.createState();
+  deadWin.drawPile = [];
+  deadWin.discardPile = [{ id: "top", color: "red", value: "5" }];
+  deadWin.currentColor = "red";
+  deadWin.hands = [
+    [{ id: "a1", color: "blue", value: "9" }],
+    [{ id: "b1", color: "green", value: "2" }],
+  ];
+  deadWin.handSizes = [1, 1];
+  deadWin.unoCalled = [true, true];
+  a.equal(uno.handleMove({ pass: true }, deadWin, 0), null);
+  a.equal(deadWin.winner, null);
+  a.equal(uno.handleMove({ pass: true }, deadWin, 1), null);
+  a.equal(deadWin.winner, 1);
+  a.equal(deadWin.winPoints, 9);
+  a.equal(deadWin.lastEvent.type, "win-empty");
+
+  const deadDraw = uno.createState();
+  deadDraw.drawPile = [];
+  deadDraw.discardPile = [{ id: "top", color: "red", value: "5" }];
+  deadDraw.currentColor = "red";
+  deadDraw.hands = [
+    [{ id: "a1", color: "blue", value: "4" }],
+    [{ id: "b1", color: "green", value: "4" }],
+  ];
+  deadDraw.handSizes = [1, 1];
+  deadDraw.unoCalled = [true, true];
+  a.equal(uno.handleMove({ pass: true }, deadDraw, 0), null);
+  a.equal(uno.handleMove({ pass: true }, deadDraw, 1), null);
+  a.equal(deadDraw.winner, -1);
+  a.equal(deadDraw.winPoints, 0);
+  a.deepEqual(deadDraw.scores, [4, 4]);
+
+  // Vulnerable player leaving clears unoVulnerable so remaining players are not prompted for a ghost
+  let tv = act(null, "a", { action: "create", game: "uno" });
+  const dov = (u, action, b = {}) => {
+    tv = act(tv, u, { id: tv.id, revision: tv.revision, action, ...b });
+  };
+  dov("b", "join");
+  dov("c", "join");
+  dov("a", "start");
+  tv.state.drawPile = [{ id: "d1", color: "yellow", value: "3" }];
+  tv.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  tv.state.currentColor = "red";
+  tv.state.phase = "play";
+  tv.state.currentPlayer = 0;
+  tv.state.hands = [
+    [
+      { id: "a1", color: "red", value: "2" },
+      { id: "a2", color: "blue", value: "9" },
+    ],
+    [
+      { id: "b1", color: "green", value: "4" },
+      { id: "b2", color: "blue", value: "5" },
+    ],
+    [
+      { id: "c1", color: "yellow", value: "6" },
+      { id: "c2", color: "green", value: "7" },
+    ],
+  ];
+  tv.state.handSizes = [2, 2, 2];
+  tv.state.unoCalled = [false, false, false];
+  tv.state.unoVulnerable = null;
+  dov("a", "move", { cardId: "a1" }); // a forgot UNO
+  a.equal(tv.state.unoVulnerable, 0);
+  dov("a", "leave");
+  a.equal(tv.state.unoVulnerable, null);
+  a.equal(view(tv, "b").state.legalActions.canCatchUno, false);
+});
+
+test("UNO rejects invalid catchUno requests and preserves fairness when players leave", () => {
+  // catchUno before start returns 409 (not 503), extraneous fields return 400
+  let pre = act(null, "a", { action: "create", game: "uno" });
+  pre = act(pre, "b", { id: pre.id, revision: pre.revision, action: "join" });
+  a.throws(
+    () =>
+      act(pre, "b", {
+        id: pre.id,
+        revision: pre.revision,
+        action: "move",
+        catchUno: true,
+      }),
+    (err) => err.status === 409,
+  );
+  pre = act(pre, "a", { id: pre.id, revision: pre.revision, action: "start" });
+  a.throws(
+    () =>
+      act(pre, "b", {
+        id: pre.id,
+        revision: pre.revision,
+        action: "move",
+        catchUno: true,
+        cardId: "fake",
+      }),
+    (err) => err.status === 400,
+  );
+
+  // Departed player who was unoVulnerable has vulnerability cleared
+  let vuln = act(null, "a", { action: "create", game: "uno" });
+  vuln = act(vuln, "b", {
+    id: vuln.id,
+    revision: vuln.revision,
+    action: "join",
+  });
+  vuln = act(vuln, "c", {
+    id: vuln.id,
+    revision: vuln.revision,
+    action: "join",
+  });
+  vuln = act(vuln, "a", {
+    id: vuln.id,
+    revision: vuln.revision,
+    action: "start",
+  });
+  vuln.state.unoVulnerable = 0;
+  vuln.state.hands[0] = [{ id: "a1", color: "red", value: "5" }];
+  vuln.state.handSizes = vuln.state.hands.map((h) => h.length);
+  vuln.state.currentPlayer = 1;
+  vuln = act(vuln, "a", {
+    id: vuln.id,
+    revision: vuln.revision,
+    action: "leave",
+  });
+  a.equal(vuln.state.unoVulnerable, null);
+  a.equal(view(vuln, "b").state.legalActions.canCatchUno, false);
+
+  // Intermediate leave runs skipTurn without clearing another active player's vulnerability
+  // or making the departed player UNO-vulnerable when playing down to 1 card
+  let mid = act(null, "a", { action: "create", game: "uno" });
+  mid = act(mid, "b", { id: mid.id, revision: mid.revision, action: "join" });
+  mid = act(mid, "c", { id: mid.id, revision: mid.revision, action: "join" });
+  mid = act(mid, "a", { id: mid.id, revision: mid.revision, action: "start" });
+  mid.state.phase = "play";
+  mid.state.drawPile = [];
+  mid.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  mid.state.currentColor = "red";
+  mid.state.direction = 1;
+  mid.state.hands = [
+    [{ id: "a1", color: "blue", value: "9" }],
+    [
+      { id: "b1", color: "red", value: "2" },
+      { id: "b2", color: "green", value: "3" },
+    ],
+    [{ id: "c1", color: "yellow", value: "4" }],
+  ];
+  mid.state.handSizes = [1, 2, 1];
+  mid.state.unoCalled = [false, false, true];
+  mid.state.unoVulnerable = 0;
+  mid.state.currentPlayer = 1;
+  mid = act(mid, "b", { id: mid.id, revision: mid.revision, action: "leave" });
+  a.equal(mid.state.currentPlayer, 2);
+  a.equal(mid.state.unoVulnerable, 0);
+
+  // Departed player with 1 card and empty deck passes via passAbandoned without winning
+  let ab = act(null, "a", { action: "create", game: "uno" });
+  ab = act(ab, "b", { id: ab.id, revision: ab.revision, action: "join" });
+  ab = act(ab, "c", { id: ab.id, revision: ab.revision, action: "join" });
+  ab = act(ab, "a", { id: ab.id, revision: ab.revision, action: "start" });
+  ab.state.phase = "play";
+  ab.state.drawPile = [];
+  ab.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  ab.state.currentColor = "red";
+  ab.state.direction = 1;
+  ab.state.hands = [
+    [{ id: "a1", color: "red", value: "5" }],
+    [{ id: "b1", color: "blue", value: "2" }],
+    [{ id: "c1", color: "green", value: "3" }],
+  ];
+  ab.state.handSizes = [1, 1, 1];
+  ab.state.unoCalled = [true, true, true];
+  ab.state.currentPlayer = 0;
+  ab = act(ab, "a", { id: ab.id, revision: ab.revision, action: "leave" });
+  a.equal(ab.state.winner, null);
+  a.equal(ab.state.currentPlayer, 1);
+  a.equal(ab.state.hands[0].length, 1);
+  // Remaining active players pass once each -> active player with lowest score wins (not departed seat 0)
+  ab.state.hands[1] = [{ id: "b1", color: "blue", value: "9" }];
+  ab.state.hands[2] = [{ id: "c1", color: "green", value: "6" }];
+  ab.state.hands[0] = [{ id: "a1", color: "red", value: "1" }]; // lowest overall, but abandoned!
+  ab = act(ab, "b", {
+    id: ab.id,
+    revision: ab.revision,
+    action: "move",
+    pass: true,
+  });
+  a.equal(ab.state.winner, null);
+  ab = act(ab, "c", {
+    id: ab.id,
+    revision: ab.revision,
+    action: "move",
+    pass: true,
+  });
+  a.equal(ab.state.winner, 2);
+
+  // Reverse acts as Skip when 3-player UNO drops to 2 active seats
+  let rev2 = act(null, "a", { action: "create", game: "uno" });
+  rev2 = act(rev2, "b", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "join",
+  });
+  rev2 = act(rev2, "c", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "join",
+  });
+  rev2 = act(rev2, "a", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "start",
+  });
+  rev2.state.phase = "play";
+  rev2.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  rev2.state.currentColor = "red";
+  rev2.state.hands = [
+    [
+      { id: "a1", color: "red", value: "reverse" },
+      { id: "a2", color: "blue", value: "3" },
+    ],
+    [{ id: "b1", color: "yellow", value: "4" }],
+    [{ id: "c1", color: "green", value: "5" }],
+  ];
+  rev2.state.handSizes = [2, 1, 1];
+  rev2.state.currentPlayer = 0;
+  rev2 = act(rev2, "c", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "leave",
+  });
+  rev2 = act(rev2, "a", {
+    id: rev2.id,
+    revision: rev2.revision,
+    action: "move",
+    cardId: "a1",
+    uno: true,
+  });
+  a.equal(rev2.state.currentPlayer, 0);
+  a.equal(rev2.state.lastEvent.type, "reverse-skip");
+
+  // Wild+4 offender leaving mid-challenge cancels the challenge and restores prevColor
+  let w4 = act(null, "a", { action: "create", game: "uno" });
+  w4 = act(w4, "b", { id: w4.id, revision: w4.revision, action: "join" });
+  w4 = act(w4, "c", { id: w4.id, revision: w4.revision, action: "join" });
+  w4 = act(w4, "a", { id: w4.id, revision: w4.revision, action: "start" });
+  w4.state.phase = "play";
+  w4.state.discardPile = [{ id: "top", color: "green", value: "3" }];
+  w4.state.currentColor = "green";
+  w4.state.direction = 1;
+  w4.state.hands = [
+    [
+      { id: "a1", color: "wild", value: "wild4" },
+      { id: "a2", color: "yellow", value: "9" },
+    ],
+    [{ id: "b1", color: "blue", value: "4" }],
+    [{ id: "c1", color: "red", value: "5" }],
+  ];
+  w4.state.handSizes = [2, 1, 1];
+  w4.state.currentPlayer = 0;
+  w4 = act(w4, "a", {
+    id: w4.id,
+    revision: w4.revision,
+    action: "move",
+    cardId: "a1",
+    color: "blue",
+  });
+  a.equal(w4.state.phase, "challenge-wild4");
+  w4 = act(w4, "a", { id: w4.id, revision: w4.revision, action: "leave" });
+  a.equal(w4.state.phase, "play");
+  a.equal(w4.state.pendingWild4, null);
+  a.equal(w4.state.currentColor, "green");
+  a.equal(w4.state.currentPlayer, 1);
+  a.equal(w4.state.lastEvent.type, "wild4-cancelled");
 });
