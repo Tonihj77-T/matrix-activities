@@ -813,6 +813,21 @@ test("3-player Crazy Eights and Old Maid leave resilience and message masking", 
       draw: true,
     }),
   );
+  const nextUser = e8.players[e8.state.currentPlayer];
+  const nextView = view(e8, nextUser).state;
+  const opt = nextView.legalActions.playOptions[0];
+  const suit = nextView.legalActions.initialSuitChoices[0];
+  e8 = act(e8, nextUser, {
+    id: e8.id,
+    revision: e8.revision,
+    action: "move",
+    ...(suit
+      ? { suit }
+      : opt
+        ? { cardId: opt.cardId, suit: opt.calledSuits[0] }
+        : { draw: true }),
+  });
+  a.notEqual(e8.state.currentPlayer, leaverIdx);
 
   // Old Maid 3-player leave redistributes cards, masks 3rd-party messages, and removes emoji
   let om = act(null, "a", { action: "create", game: "oldmaid" });

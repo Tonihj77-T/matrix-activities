@@ -7,17 +7,47 @@ function isAbandoned(s, seat) {
   return Array.isArray(s.abandoned) && s.abandoned.includes(seat);
 }
 
+function playerCount(s) {
+  return (
+    s.game?.playerIds?.length ||
+    s.game?.playerOrder?.length ||
+    (Array.isArray(s.game?.players) ? s.game.players.length : 0) ||
+    s._playerCount ||
+    0
+  );
+}
+
+function directionStep(game) {
+  if (
+    game?.direction === -1 ||
+    game?.direction === "counterclockwise" ||
+    game?.direction === "ccw" ||
+    game?.turnDirection === -1 ||
+    game?.turnDirection === "counterclockwise"
+  ) {
+    return -1;
+  }
+  return 1;
+}
+
+function setActiveSeat(s, seat) {
+  const nextGame = { ...s.game, activePlayerId: String(seat) };
+  if ("activePlayerIndex" in nextGame) nextGame.activePlayerIndex = seat;
+  if ("currentPlayerIndex" in nextGame) nextGame.currentPlayerIndex = seat;
+  s.game = nextGame;
+  s.currentPlayer = seat;
+}
+
 function advancePastAbandoned(s) {
-  const n = s.game?.playerIds?.length || 0;
+  const n = playerCount(s);
   if (!n || s.winner !== null) return;
-  const dir = s.game.direction === -1 ? -1 : 1;
+  const dir = directionStep(s.game);
   let cur = Number(s.game.activePlayerId);
   for (let k = 0; k < n && isAbandoned(s, cur); k++) {
     cur = (((cur + dir) % n) + n) % n;
   }
   if (cur !== s.currentPlayer) {
-    s.game = { ...s.game, activePlayerId: String(cur) };
-    s.currentPlayer = cur;
+    setActiveSeat(s, cur);
   }
 }
 
@@ -47,9 +77,9 @@ module.exports = {
   },
   passAbandoned(s, seat) {
     if (s.winner !== null || s.currentPlayer !== seat) return false;
-    const n = s.game?.playerIds?.length || 0;
+    const n = playerCount(s);
     if (!n) return false;
-    const dir = s.game.direction === -1 ? -1 : 1;
+    const dir = directionStep(s.game);
     let next = seat;
     for (let k = 1; k <= n; k++) {
       const cand = (((seat + dir * k) % n) + n) % n;
@@ -59,8 +89,7 @@ module.exports = {
       }
     }
     if (next === seat) return false;
-    s.game = { ...s.game, activePlayerId: String(next) };
-    s.currentPlayer = next;
+    setActiveSeat(s, next);
     return true;
   },
   handleMove({ cardId, suit, draw }, s, i) {
