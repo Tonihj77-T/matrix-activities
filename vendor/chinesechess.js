@@ -286,8 +286,14 @@ function getLegalMovesFrom(board, r, c) {
 // Repetition outcome (Asian xiangqi rules): the side that keeps checking through the whole
 // cycle must change its move, so it loses; if both sides keep checking, or neither does, draw.
 function repetitionResult(plies, key) {
-  const first = plies.findIndex(p => p.key === key);
-  const cycle = plies.slice(first + 1);
+  let prev = -1;
+  for (let i = plies.length - 2; i >= 0; i--) {
+    if (plies[i].key === key) {
+      prev = i;
+      break;
+    }
+  }
+  const cycle = plies.slice(prev + 1);
   const perpetual = [true, true];
   const moved = [false, false];
   for (const p of cycle) {

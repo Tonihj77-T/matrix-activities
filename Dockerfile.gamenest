@@ -1,4 +1,4 @@
-FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 RUN apk add --no-cache git
 WORKDIR /app
 COPY scripts/gamenest.patch /tmp/gamenest.patch
@@ -6,9 +6,13 @@ RUN git clone https://github.com/absswds/gamenest.git /app \
  && git checkout --detach 8f3fa73cf803fcaeedd24434c89c3929f0040be5 \
  && git apply /tmp/gamenest.patch \
  && rm -rf /tmp/gamenest.patch .git \
- && npm ci --omit=dev --ignore-scripts \
- && chown -R node:node /app
+ && npm ci --omit=dev --ignore-scripts
+
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+WORKDIR /app
+COPY --chown=node:node --from=build /app/ ./
 USER node
 ENV PORT=39818
 EXPOSE 39818
+HEALTHCHECK --interval=15s --timeout=5s CMD ["node","-e","require('node:http').get('http://127.0.0.1:39818/',r=>process.exit(Number(r.statusCode!==200)))"]
 CMD ["node", "server.js"]

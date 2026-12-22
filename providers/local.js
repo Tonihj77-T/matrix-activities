@@ -144,30 +144,10 @@ function adapt(id, version, manifest, load) {
         );
       }
       if (renderer === "shedding") {
-        const view = engine.playerView(state, seat);
-        if (view.legalActions?.initialSuitChoices?.length) {
-          return (
-            engine.handleMove(
-              { suit: view.legalActions.initialSuitChoices[0] },
-              state,
-              seat,
-            ) === null
-          );
-        }
-        if (view.legalActions?.canDraw) {
-          return engine.handleMove({ draw: true }, state, seat) === null;
-        }
-        const opt = view.legalActions?.playOptions?.[0];
-        if (opt) {
-          return (
-            engine.handleMove(
-              { cardId: opt.cardId, suit: opt.calledSuits?.[0] },
-              state,
-              seat,
-            ) === null
-          );
-        }
-        return false;
+        return (
+          typeof engine.passAbandoned === "function" &&
+          engine.passAbandoned(state, seat)
+        );
       }
       if (renderer === "pairs") {
         const target = engine.drawTarget(state, seat);

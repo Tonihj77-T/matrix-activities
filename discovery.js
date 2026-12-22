@@ -243,6 +243,7 @@ function pinnedHttpsGet(
           chunks.push(chunk);
         });
         res.on("end", () => {
+          clearTimeout(deadline);
           const text = Buffer.concat(chunks).toString("utf8");
           resolve({
             ok: res.statusCode >= 200 && res.statusCode < 300,
@@ -251,11 +252,21 @@ function pinnedHttpsGet(
             json: async () => JSON.parse(text),
           });
         });
-        res.on("error", fail);
+        res.on("error", (err) => {
+          clearTimeout(deadline);
+          fail(err);
+        });
       },
     );
+    const deadline = setTimeout(() => {
+      req.destroy(Error("Timeout"));
+    }, timeoutMs);
+    deadline.unref?.();
     req.setTimeout(timeoutMs, () => req.destroy(Error("Timeout")));
-    req.on("error", fail);
+    req.on("error", (err) => {
+      clearTimeout(deadline);
+      fail(err);
+    });
     req.end();
   });
 }
@@ -283,16 +294,50 @@ function createDiscovery(
   const allowList = (env.ALLOWED_SERVERS || "").split(/\s+/).filter(Boolean);
   const denyList = (env.DENIED_SERVERS || "").split(/\s+/).filter(Boolean);
 
-  const cache = new Map();
+  const positiveCache = new Map();
+  const negativeCache = new Map();
+
+  function setEntry(map, key, value, ttlMs) {
+    if (map.has(key)) map.delete(key);
+    else if (map.size >= MAX_CACHE_ENTRIES) {
+      map.delete(map.keys().next().value);
+    }
+    map.set(key, { value, expiry: Date.now() + ttlMs });
+  }
 
   function cacheSet(key, value, ttlMs) {
-    if (cache.has(key)) cache.delete(key);
-    else if (cache.size >= MAX_CACHE_ENTRIES) {
-      const firstKey = cache.keys().next().value;
-      cache.delete(firstKey);
+    if (value) {
+      negativeCache.delete(key);
+      setEntry(positiveCache, key, value, ttlMs);
+    } else {
+      positiveCache.delete(key);
+      setEntry(negativeCache, key, value, ttlMs);
     }
-    cache.set(key, { value, expiry: Date.now() + ttlMs });
   }
+
+  const cache = {
+    get(key) {
+      return positiveCache.get(key) ?? negativeCache.get(key);
+    },
+    set(key, entry) {
+      const target = entry?.value ? positiveCache : negativeCache;
+      const other = entry?.value ? negativeCache : positiveCache;
+      other.delete(key);
+      if (target.has(key)) target.delete(key);
+      else if (target.size >= MAX_CACHE_ENTRIES) {
+        target.delete(target.keys().next().value);
+      }
+      target.set(key, entry);
+    },
+    delete(key) {
+      positiveCache.delete(key);
+      negativeCache.delete(key);
+    },
+    clear() {
+      positiveCache.clear();
+      negativeCache.clear();
+    },
+  };
 
   async function assertPublicHost(host, port = null) {
     if (net.isIP(host) || !HOSTNAME_RE.test(host)) return false;

@@ -117,13 +117,25 @@ function loadProviders(env = {}, request = fetch) {
           ports.has(port)
         )
           throw Error("Invalid or duplicate access port");
+        const parsedUrl = new URL(url);
+        const parsedUpstream = new URL(upstream);
+        if (
+          parsedUrl.protocol !== "https:" ||
+          parsedUrl.origin !== url ||
+          parsedUpstream.protocol !== "http:" ||
+          parsedUpstream.origin !== upstream
+        )
+          throw Error("Expected clean HTTPS origin and HTTP upstream origin");
         names.add(slot);
         origins.add(url);
         targets.add(upstream);
         ports.add(port);
         const config = { ...spec, slot, url, upstream, port };
-        const internal = (target, options) =>
-          request(upstream + target.slice(url.length), options);
+        const internal = (target, options) => {
+          if (!String(target).startsWith(url + "/") && target !== url)
+            throw Error("Unexpected internal target");
+          return request(upstream + target.slice(url.length), options);
+        };
         return protect(factory(config, internal), {
           ...config,
           frameOrigin: env.ORIGIN || "",

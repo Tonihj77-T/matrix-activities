@@ -31,12 +31,15 @@ services:
       CALL_URL: ${CALL_URL:-}
       CALL_ORIGINS: ${CALL_ORIGINS:-}
       TRUST_PROXY: "true"
+      SQLITE_TMPDIR: /tmp
     expose:
       - "3000"
       - "3001"
       - "3002"
     volumes:
       - activities-data:/data
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
     networks:
       - coolify
       - internal
@@ -55,6 +58,7 @@ services:
     init: true
     restart: unless-stopped
     pids_limit: 128
+    mem_limit: 512m
     labels:
       - traefik.enable=true
       - traefik.docker.network=coolify
@@ -107,6 +111,7 @@ services:
     init: true
     restart: unless-stopped
     pids_limit: 128
+    mem_limit: 512m
     labels:
       - traefik.enable=true
       - traefik.docker.network=coolify
@@ -117,7 +122,7 @@ services:
       - traefik.http.routers.activities-gamenest.service=activities-gamenest
       - traefik.http.services.activities-gamenest.loadbalancer.server.port=39818
       - traefik.http.routers.activities-gamenest.middlewares=activities-gamenest-headers
-      - "traefik.http.middlewares.activities-gamenest-headers.headers.contentSecurityPolicy=frame-ancestors ${ORIGIN:-https://activities.tonihj77.de} ${FRAMES:-https://app.element.io https://app.sable.moe https://ketesa.tonihj77.de vector://vector}"
+      - "traefik.http.middlewares.activities-gamenest-headers.headers.contentSecurityPolicy=base-uri 'none'; object-src 'none'; frame-ancestors ${ORIGIN:-https://activities.tonihj77.de} ${FRAMES:-https://app.element.io https://app.sable.moe https://ketesa.tonihj77.de vector://vector}"
 
   vtt:
     image: arnoldsmith86/virtualtabletop:latest
@@ -133,6 +138,7 @@ services:
       - no-new-privileges:true
     init: true
     pids_limit: 128
+    mem_limit: 512m
     restart: unless-stopped
 
   scribble:
@@ -147,6 +153,7 @@ services:
       - no-new-privileges:true
     init: true
     pids_limit: 128
+    mem_limit: 256m
     restart: unless-stopped
 
 volumes:

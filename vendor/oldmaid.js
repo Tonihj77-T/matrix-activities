@@ -118,7 +118,7 @@ exports.handleMove = function (data, state, playerIndex) {
   if (drawFrom < 0) return 'om_player_no_cards';
 
   // Validate cardIndex — player picks a specific face-down card
-  if (typeof cardIndex !== 'number' || cardIndex < 0 || cardIndex >= state.hands[drawFrom].length) {
+  if (!Number.isInteger(cardIndex) || cardIndex < 0 || cardIndex >= state.hands[drawFrom].length) {
     return 'om_invalid_draw_position';
   }
 
@@ -128,7 +128,7 @@ exports.handleMove = function (data, state, playerIndex) {
   state.lastDraw = { from: drawFrom, to: playerIndex, card: drawnCard };
 
   // Log: who drew from whom
-  var suitSymbols = { s: '♠', h: '♥', c: '♣', d: '♦' };
+  var suitSymbols = { s: '♠\uFE0E', h: '♥\uFE0E', c: '♣\uFE0E', d: '♦\uFE0E' };
   var dispCard = drawnCard.rank + (drawnCard.suit ? suitSymbols[drawnCard.suit] : '');
   state.messages.push({
     text: pick(state, 'P' + (playerIndex + 1) + ' 从 P' + (drawFrom + 1) + ' 抽到了一张牌', 'P' + (playerIndex + 1) + ' drew a card from P' + (drawFrom + 1)),
@@ -145,7 +145,7 @@ exports.handleMove = function (data, state, playerIndex) {
   if (discards.length > 0) {
     for (const d of discards) {
       state.messages.push({
-        text: pick(state, 'P' + (playerIndex + 1) + ' 弃掉对子: ' + d.rank + ' ' + d.rank + ' ✅', 'P' + (playerIndex + 1) + ' discarded pair: ' + d.rank + ' ' + d.rank + ' ✅'),
+        text: pick(state, 'P' + (playerIndex + 1) + ' 弃掉对子: ' + d.rank + ' ' + d.rank, 'P' + (playerIndex + 1) + ' discarded pair: ' + d.rank + ' ' + d.rank),
         time: Date.now(),
         highlight: true,
         kind: 'pair',

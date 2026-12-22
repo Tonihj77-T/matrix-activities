@@ -17,6 +17,7 @@
     "chinesechess": {
       "de": "Xiangqi",
       "renderer": "draughts",
+      "patched": true,
       "pieces": {
         "K": "將",
         "A": "士",

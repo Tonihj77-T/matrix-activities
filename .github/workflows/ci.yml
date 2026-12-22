@@ -25,5 +25,6 @@ jobs:
       - run: CHROMIUM="$(command -v google-chrome)" ./integration.sh
       - run: docker compose --env-file .env.example up --build --wait --wait-timeout 120
       - run: curl --fail http://127.0.0.1:13000/widget && curl --fail http://127.0.0.1:13000/call && curl --fail http://127.0.0.1:13000/health
+      - run: BOT_TOKEN=test GAMENEST_TOKEN=test-token-placeholder-32-characters-min docker compose -f compose.coolify.yaml -f compose.tables.yaml config -q
       - run: '[ -f .env.example ] && docker compose --env-file .env.example down -v || true'
         if: always()

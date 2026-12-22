@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..06b45c1
 --- /dev/null
 +++ b/matrix-api.js
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,129 @@
 +// Matrix Activities integration. Only the gateway may provision seats.
 +module.exports = ({
 +  app,
@@ -19,8 +19,11 @@ index 0000000..06b45c1
 +    throw Error("Set GAMENEST_TOKEN (at least 32 characters)");
 +  function auth(req, res, next) {
 +    res.set("Cache-Control", "no-store");
-+    if (req.get("Authorization") !== "Bearer " + token)
-+      return res.sendStatus(401);
++    const supplied = req.get("Authorization") || "";
++    const expected = "Bearer " + token;
++    const a = crypto.createHash("sha256").update(supplied).digest();
++    const b = crypto.createHash("sha256").update(expected).digest();
++    if (!crypto.timingSafeEqual(a, b)) return res.sendStatus(401);
 +    next();
 +  }
 +  const window = {};
@@ -63,7 +66,11 @@ index 0000000..06b45c1
 +    room.matrixSeats = new Map();
 +    room.isPrivate = room.options.isPrivate = true;
 +    room._cleanupTimer = setTimeout(() => {
-+      if (rooms.get(roomId) === room && !room.players.size)
++      if (
++        rooms.get(roomId) === room &&
++        !room.players.size &&
++        !room.matrixSeats?.size
++      )
 +        rooms.delete(roomId);
 +    }, 900000);
 +    res.json({ roomId, private: true, matrixSeats: true, seatProtocol: 2 });

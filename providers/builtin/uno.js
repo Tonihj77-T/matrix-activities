@@ -216,6 +216,9 @@ function createState() {
 }
 
 function initGame(state, playerCount) {
+  if (!Number.isInteger(playerCount) || playerCount < 2 || playerCount > 10) {
+    throw new RangeError("UNO requires 2 to 10 players");
+  }
   const deck = createDeck();
   shuffle(deck);
   state.drawPile = deck;
@@ -293,7 +296,8 @@ function finishGame(state, winner) {
   state.unoVulnerable = null;
   state.scores = state.hands.map(totalHandPoints);
   state.winPoints = state.scores.reduce(
-    (sum, pts, idx) => (idx === winner ? sum : sum + pts),
+    (sum, pts, idx) =>
+      idx === winner || isAbandoned(state, idx) ? sum : sum + pts,
     0,
   );
   state.handSizes = state.hands.map((h) => h.length);
@@ -304,11 +308,20 @@ function resolveEmptyDeck(state) {
   const eligible = scores
     .map((pts, idx) => (isAbandoned(state, idx) ? null : { pts, idx }))
     .filter(Boolean);
-  const pool = eligible.length
-    ? eligible
-    : scores.map((pts, idx) => ({ pts, idx }));
-  const minScore = Math.min(...pool.map((p) => p.pts));
-  const leaders = pool.filter((p) => p.pts === minScore).map((p) => p.idx);
+  if (eligible.length === 0) {
+    state.winner = -1;
+    state.phase = "play";
+    state.drawnCardId = null;
+    state.pendingWild4 = null;
+    state.unoVulnerable = null;
+    state.scores = scores;
+    state.winPoints = 0;
+    state.handSizes = state.hands.map((h) => h.length);
+    state.lastEvent = { type: "win-empty", draw: true };
+    return;
+  }
+  const minScore = Math.min(...eligible.map((p) => p.pts));
+  const leaders = eligible.filter((p) => p.pts === minScore).map((p) => p.idx);
   if (leaders.length === 1) {
     finishGame(state, leaders[0]);
     state.lastEvent = { type: "win-empty", actor: leaders[0] };
