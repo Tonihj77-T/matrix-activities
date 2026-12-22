@@ -999,6 +999,26 @@ function gateway(env, request = fetch, options = {}) {
   }
 
   let stopped = false;
+  const widgetSetup = new Set();
+  async function setupWidget(room) {
+    if (stopped || env.AUTO_WIDGET !== "true" || widgetSetup.has(room)) return;
+    widgetSetup.add(room);
+    try {
+      await members(room, true);
+      if (!stopped)
+        await require("./providers/room-widget")(
+          { HOMESERVER, BOT_TOKEN, ORIGIN },
+          room,
+          request,
+        );
+    } catch {
+      console.warn(
+        "Widget setup failed. Check bot membership and power to set im.vector.modular.widgets.",
+      );
+    } finally {
+      widgetSetup.delete(room);
+    }
+  }
   let inviteTimer = null;
   let syncSince = "";
   let pollingInvites = false;
@@ -1054,6 +1074,7 @@ function gateway(env, request = fetch, options = {}) {
                 signal: AbortSignal.timeout(5000),
               },
             );
+            if (res.ok && accept) await setupWidget(roomId);
             const permanentClientErr =
               res.status >= 400 && res.status < 500 && res.status !== 429;
             if (!res.ok && !permanentClientErr) allHandled = false;
@@ -1205,6 +1226,10 @@ function gateway(env, request = fetch, options = {}) {
     }
   });
   server.on("listening", () => {
+    if (env.AUTO_WIDGET === "true")
+      void (async () => {
+        for (const room of new Set(allowed)) await setupWidget(room);
+      })();
     for (const p of providers.flatMap((p) => p.slots ?? [p]))
       if (p.listener) {
         check(p.frameOrigins().every((origin) => origin !== ORIGIN));

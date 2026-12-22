@@ -30,11 +30,12 @@ async function main() {
     a,
   );
   for (const u of [b, bot]) await mx("join/" + encodeURIComponent(room), {}, u);
-  if (process.env.RTC_QA) {
+  {
     const path =
       "rooms/" + encodeURIComponent(room) + "/state/m.room.power_levels";
     const powers = await mx(path, undefined, a, "GET");
-    powers.users[b.user_id] = 50;
+    if (process.env.RTC_QA) powers.users[b.user_id] = 50;
+    powers.events = { ...powers.events, "im.vector.modular.widgets": 0 };
     await mx(path, powers, a, "PUT");
   }
   const sable = process.env.SABLE_DIR
@@ -57,6 +58,7 @@ async function main() {
       FRAMES: desktop ? "vector://vector" : sable?.host || "https://host.test",
       ROOMS: room,
       ROOM_NOTICES: "true",
+      AUTO_WIDGET: "true",
       DB: ":memory:",
     },
     (url, o) => fetch(url.replace("https://test.local", local), o),
@@ -65,6 +67,21 @@ async function main() {
   let browser;
   try {
     const base = "http://127.0.0.1:" + server.address().port;
+    const widgetPath =
+      "rooms/" +
+      encodeURIComponent(room) +
+      "/state/im.vector.modular.widgets/activities";
+    let installed;
+    for (let i = 0; i < 60 && !installed; i++) {
+      installed = await mx(widgetPath, undefined, a, "GET").catch(() => null);
+      if (!installed) await new Promise((r) => setTimeout(r, 200));
+    }
+    assert.equal(
+      installed?.url,
+      origin +
+        "/widget?widgetId=$matrix_widget_id&roomId=$matrix_room_id&userId=$matrix_user_id",
+    );
+    console.log("Automatic widget installation verified");
     const proof = await mx(
       "user/" + encodeURIComponent(a.user_id) + "/openid/request_token",
       {},
@@ -134,22 +151,6 @@ async function main() {
         });
       });
       if (widget && real) {
-        await mx(
-          "rooms/" +
-            encodeURIComponent(room) +
-            "/state/im.vector.modular.widgets/activities",
-          {
-            type: "m.custom",
-            name: "Matrix Activities",
-            id: "activities",
-            url:
-              origin +
-              "/widget?widgetId=$matrix_widget_id&roomId=$matrix_room_id&userId=$matrix_user_id",
-            data: {},
-          },
-          u,
-          "PUT",
-        );
         if (sable)
           return require("./sable.cjs").signIn(p, {
             host: sable.host,

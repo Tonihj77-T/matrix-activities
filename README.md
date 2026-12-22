@@ -57,6 +57,7 @@ Alternativ zusätzliche Instanzen per `VTT_INSTANCES` und `SCRIBBL_INSTANCES` ko
 | `HOMESERVER` | Client-API-Origin des Bots |
 | `BOT_ID`, `BOT_TOKEN` | Vollständige Matrix-ID und Secret desselben Bot-Geräts |
 | `ROOMS` | Erlaubte interne Raum-IDs, durch Leerzeichen getrennt. `*` erlaubt jeden Raum, in dem der Bot Mitglied ist (Zugriff wird weiterhin pro Anfrage über die Raummitgliedschaft geprüft) |
+| `AUTO_WIDGET` | Optional. Mit `true` installiert der Bot nach einem automatischen Beitritt das Activities-Widget, sofern er `im.vector.modular.widgets` setzen darf. Beim Start prüft er zusätzlich explizit in `ROOMS` genannte Räume. Bei `ROOMS=*` bleiben bestehende Räume unberührt. Vorhandene oder ausdrücklich entfernte Einträge mit Schlüssel `activities` bleiben erhalten. Standard `false`. |
 | `AUTO_ACCEPT_INVITES` | Optional. Mit `true` nimmt der Bot Einladungen automatisch an, sodass neue Räume ohne manuellen Schritt eingerichtet werden (Standard `false`) |
 | `INVITE_SERVERS` | Optional. Homeserver, deren Benutzer den Bot einladen dürfen (Komma oder Leerzeichen, `*.domain.tld`, `*`). Standard ist der Server des Bots. Andere Einladungen werden abgelehnt |
 | `FRAMES` | Vertrauenswürdige HTTPS-Origins der einbettenden Clients (`vector://vector` optional für Element Desktop) |

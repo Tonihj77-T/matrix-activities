@@ -13,6 +13,7 @@ services:
       DENIED_SERVERS: ${DENIED_SERVERS:-}
       FRAMES: ${FRAMES:-https://app.element.io https://app.sable.moe https://ketesa.tonihj77.de vector://vector}
       ROOMS: ${ROOMS:-*}
+      AUTO_WIDGET: ${AUTO_WIDGET:-false}
       ROOM_NOTICES: ${ROOM_NOTICES:-true}
       AUTO_ACCEPT_INVITES: ${AUTO_ACCEPT_INVITES:-true}
       INVITE_SERVERS: ${INVITE_SERVERS:-}
