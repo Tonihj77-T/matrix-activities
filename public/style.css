@@ -650,6 +650,8 @@ section.catalog button.game-card[hidden] {
 
 .seat-name {
   font-weight: 550;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .seat-swatch,
@@ -1543,6 +1545,8 @@ section.catalog button.game-card[hidden] {
 
 .opp-name {
   font-weight: 600;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .opp-cards {

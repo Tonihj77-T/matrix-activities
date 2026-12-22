@@ -3,8 +3,12 @@ module.exports = function pool(slots) {
   const primary = slots[0];
   const byName = new Map(slots.map((s) => [s.slot, s]));
   function locate(args) {
+    if (typeof args?.externalId !== "string")
+      throw Object.assign(Error("Table instance is not configured"), {
+        status: 503,
+      });
     const pos = args.externalId.indexOf(":");
-    const name = pos < 0 ? "primary" : args.externalId.slice(0, pos);
+    const name = pos < 0 ? primary.slot : args.externalId.slice(0, pos);
     const slot = byName.get(name);
     if (!slot)
       throw Object.assign(Error("Table instance is not configured"), {

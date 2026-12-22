@@ -1,6 +1,6 @@
 import { WidgetApi } from "matrix-widget-api";
 import { gameIconSvg } from "./ui-art";
-import { renderGameSurface, shortName } from "./ui-games";
+import { makeNameFormatter, renderGameSurface, shortName } from "./ui-games";
 
 const $ = (s) => document.querySelector(s),
   root = $("main"),
@@ -663,6 +663,7 @@ function login() {
         w.disabled = false;
       });
     const browserParams = new URLSearchParams({ roomId: room });
+    if (user) browserParams.set("userId", user);
     if (params.has("lang")) browserParams.set("lang", de ? "de" : "en");
     if (requestedCallUrl) browserParams.set("callUrl", requestedCallUrl);
     const a = el("a", T("Browser öffnen", "Open browser"), widgetRow);
@@ -901,6 +902,7 @@ function draw() {
   );
 
   if (rtc?.active) {
+    const rtcFormatName = makeNameFormatter(rtc.participants || []);
     const bar = el("div", "", root, "rtc-bar");
     const rtcLeft = el("div", "", bar, "rtc-head");
     el("span", "", rtcLeft, "live-dot");
@@ -916,7 +918,7 @@ function draw() {
     for (const p of rtc.participants.slice(0, 8)) {
       el(
         "span",
-        p === user ? T("du", "you") : shortName(p),
+        p === user ? T("du", "you") : rtcFormatName(p),
         names,
         "badge live",
       );
@@ -944,6 +946,10 @@ function draw() {
     );
 
     if (tables.length > 0) {
+      const lobbyFormatName = makeNameFormatter([
+        ...tables.flatMap((item) => [item.host, ...(item.players || [])]),
+        user,
+      ]);
       const sec = el("section", "", root, "lobby-section");
       el(
         "h2",
@@ -982,7 +988,7 @@ function draw() {
           titleRow,
           "badge" + (item.started && !item.finished ? " live" : ""),
         );
-        const hostShort = shortName(item.host);
+        const hostShort = lobbyFormatName(item.host);
         const sub = el(
           "small",
           item.activePlayers.length +
@@ -1106,6 +1112,7 @@ function draw() {
     search.oninput();
   } else {
     const leftSet = new Set(t.left || []);
+    const nameOf = makeNameFormatter(t.players || []);
     const i = t.players.indexOf(user),
       activeSeat = i >= 0 && !leftSet.has(user),
       s = t.state,
@@ -1145,7 +1152,7 @@ function draw() {
       if (swatchCls) el("span", "", chip, "seat-swatch " + swatchCls);
       const nameEl = el(
         "span",
-        shortName(p) + (j === i ? T(" (du)", " (you)") : ""),
+        nameOf(p) + (j === i ? T(" (du)", " (you)") : ""),
         chip,
         "seat-name",
       );
@@ -1278,18 +1285,32 @@ function draw() {
       clearExternalStage();
       const turn = activeSeat && s.currentPlayer === i && s.winner === null;
       const finished = s.winner !== null;
+      const vulnPlayer =
+        Number.isInteger(s.unoVulnerable) &&
+        s.unoVulnerable >= 0 &&
+        s.unoVulnerable < t.players.length
+          ? t.players[s.unoVulnerable]
+          : null;
+      const catchReady = Boolean(
+        activeSeat &&
+        !finished &&
+        renderer === "uno" &&
+        s.legalActions?.canCatchUno &&
+        vulnPlayer &&
+        !leftSet.has(vulnPlayer),
+      );
       const statusText = finished
         ? s.forfeit
           ? T("Gewonnen durch Aufgabe: ", "Won by forfeit: ") +
-            shortName(t.players[s.winner])
+            nameOf(t.players[s.winner])
           : s.loser != null
-            ? T("Joker bei ", "Joker held by ") + shortName(t.players[s.loser])
+            ? T("Joker bei ", "Joker held by ") + nameOf(t.players[s.loser])
             : s.winner === -1
               ? T("Unentschieden", "Draw")
-              : T("Gewonnen hat ", "Winner: ") + shortName(t.players[s.winner])
+              : T("Gewonnen hat ", "Winner: ") + nameOf(t.players[s.winner])
         : turn
           ? T("Du bist dran", "Your turn")
-          : T("Am Zug: ", "Turn: ") + shortName(t.players[s.currentPlayer]);
+          : T("Am Zug: ", "Turn: ") + nameOf(t.players[s.currentPlayer]);
 
       const banner = el(
         "div",
@@ -1301,7 +1322,9 @@ function draw() {
       banner.setAttribute("role", "status");
       document.title = turn
         ? "• " + T("Du bist dran", "Your turn") + " - Matrix Activities"
-        : "Matrix Activities";
+        : catchReady
+          ? "• UNO! - Matrix Activities"
+          : "Matrix Activities";
       el("strong", statusText, banner);
       if (finished && activeSeat && kind === "local" && activeCount >= min) {
         btn(
@@ -1329,6 +1352,7 @@ function draw() {
         s,
         t,
         seat: i,
+        nameOf,
         turn,
         selected,
         setSelected: (next) => {

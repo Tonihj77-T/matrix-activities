@@ -255,8 +255,14 @@ function gateway(env, request = fetch, options = {}) {
       "SELECT data FROM sessions WHERE json_extract(data,'$.remote.started')=1",
     )
     .iterate()) {
-    const t = JSON.parse(row.data);
-    registry.get(t.game)?.provider.restoreSession?.(t.remote);
+    try {
+      const t = JSON.parse(row.data);
+      registry.get(t?.game)?.provider.restoreSession?.(t.remote);
+    } catch {
+      console.warn(
+        "Skipped restoring a saved remote session due to invalid data or missing slot.",
+      );
+    }
   }
 
   const hasDiscoverable = registry.providers.some(
@@ -672,11 +678,12 @@ function gateway(env, request = fetch, options = {}) {
         roomUrl(room) + "/messages?dir=b&limit=50&filter=" + filter,
       );
       if (
+        !Array.isArray(chunk) ||
         !chunk.some(
           (e) =>
-            e.sender === user &&
-            e.type === "m.room.message" &&
-            e.content.body === command,
+            e?.sender === user &&
+            e?.type === "m.room.message" &&
+            e?.content?.body === command,
         )
       ) {
         throw Object.assign(new Error("Rejected"), {
@@ -1216,10 +1223,12 @@ function gateway(env, request = fetch, options = {}) {
       limits.set(bucket, count);
       check(count <= (auth ? 60 : 3000), 429);
       let raw = "";
+      let bytes = 0;
       req.setEncoding("utf8");
       for await (const s of req) {
+        bytes += Buffer.byteLength(s, "utf8");
+        check(bytes <= 8192, 413);
         raw += s;
-        check(raw.length <= 8192, 413);
       }
       let b;
       try {

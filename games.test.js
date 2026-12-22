@@ -398,6 +398,76 @@ test("UNO enforces 108-card deck, 2p reverse-as-skip, draw-then-play, UNO catch,
   });
   a.equal(big.state.winner, null);
   a.equal(big.players[0], "p1");
+
+  // Empty-deck deadlock resolves by lowest hand points (and draws on tie)
+  const deadWin = uno.createState();
+  deadWin.drawPile = [];
+  deadWin.discardPile = [{ id: "top", color: "red", value: "5" }];
+  deadWin.currentColor = "red";
+  deadWin.hands = [
+    [{ id: "a1", color: "blue", value: "9" }],
+    [{ id: "b1", color: "green", value: "2" }],
+  ];
+  deadWin.handSizes = [1, 1];
+  deadWin.unoCalled = [true, true];
+  a.equal(uno.handleMove({ pass: true }, deadWin, 0), null);
+  a.equal(deadWin.winner, null);
+  a.equal(uno.handleMove({ pass: true }, deadWin, 1), null);
+  a.equal(deadWin.winner, 1);
+  a.equal(deadWin.winPoints, 9);
+  a.equal(deadWin.lastEvent.type, "win-empty");
+
+  const deadDraw = uno.createState();
+  deadDraw.drawPile = [];
+  deadDraw.discardPile = [{ id: "top", color: "red", value: "5" }];
+  deadDraw.currentColor = "red";
+  deadDraw.hands = [
+    [{ id: "a1", color: "blue", value: "4" }],
+    [{ id: "b1", color: "green", value: "4" }],
+  ];
+  deadDraw.handSizes = [1, 1];
+  deadDraw.unoCalled = [true, true];
+  a.equal(uno.handleMove({ pass: true }, deadDraw, 0), null);
+  a.equal(uno.handleMove({ pass: true }, deadDraw, 1), null);
+  a.equal(deadDraw.winner, -1);
+  a.equal(deadDraw.winPoints, 0);
+  a.deepEqual(deadDraw.scores, [4, 4]);
+
+  // Vulnerable player leaving clears unoVulnerable so remaining players are not prompted for a ghost
+  let tv = act(null, "a", { action: "create", game: "uno" });
+  const dov = (u, action, b = {}) => {
+    tv = act(tv, u, { id: tv.id, revision: tv.revision, action, ...b });
+  };
+  dov("b", "join");
+  dov("c", "join");
+  dov("a", "start");
+  tv.state.drawPile = [{ id: "d1", color: "yellow", value: "3" }];
+  tv.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  tv.state.currentColor = "red";
+  tv.state.phase = "play";
+  tv.state.currentPlayer = 0;
+  tv.state.hands = [
+    [
+      { id: "a1", color: "red", value: "2" },
+      { id: "a2", color: "blue", value: "9" },
+    ],
+    [
+      { id: "b1", color: "green", value: "4" },
+      { id: "b2", color: "blue", value: "5" },
+    ],
+    [
+      { id: "c1", color: "yellow", value: "6" },
+      { id: "c2", color: "green", value: "7" },
+    ],
+  ];
+  tv.state.handSizes = [2, 2, 2];
+  tv.state.unoCalled = [false, false, false];
+  tv.state.unoVulnerable = null;
+  dov("a", "move", { cardId: "a1" }); // a forgot UNO
+  a.equal(tv.state.unoVulnerable, 0);
+  dov("a", "leave");
+  a.equal(tv.state.unoVulnerable, null);
+  a.equal(view(tv, "b").state.legalActions.canCatchUno, false);
 });
 
 test("UNO rejects invalid catchUno requests and preserves fairness when players leave", () => {

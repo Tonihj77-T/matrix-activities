@@ -180,6 +180,7 @@ function createState() {
     winner: null,
     winPoints: 0,
     scores: null,
+    consecutiveEmptyPasses: 0,
   };
 }
 
@@ -199,6 +200,7 @@ function initGame(state, playerCount) {
   state.winner = null;
   state.winPoints = 0;
   state.scores = null;
+  state.consecutiveEmptyPasses = 0;
 
   for (let round = 0; round < 7; round++) {
     for (let seat = 0; seat < playerCount; seat++) {
@@ -263,6 +265,28 @@ function finishGame(state, winner) {
     0,
   );
   state.handSizes = state.hands.map((h) => h.length);
+}
+
+function resolveEmptyDeck(state) {
+  const scores = state.hands.map(totalHandPoints);
+  const minScore = Math.min(...scores);
+  const leaders = scores
+    .map((pts, idx) => (pts === minScore ? idx : -1))
+    .filter((idx) => idx >= 0);
+  if (leaders.length === 1) {
+    finishGame(state, leaders[0]);
+    state.lastEvent = { type: "win-empty", actor: leaders[0] };
+  } else {
+    state.winner = -1;
+    state.phase = "play";
+    state.drawnCardId = null;
+    state.pendingWild4 = null;
+    state.unoVulnerable = null;
+    state.scores = scores;
+    state.winPoints = 0;
+    state.handSizes = state.hands.map((h) => h.length);
+    state.lastEvent = { type: "win-empty", draw: true };
+  }
 }
 
 function handleMove(move, state, seat, opts = {}) {
@@ -369,6 +393,7 @@ function handleMove(move, state, seat, opts = {}) {
     refillDrawPile(state);
     if (!state.drawPile.length) return "Deck empty";
     maybeClearVuln();
+    state.consecutiveEmptyPasses = 0;
     const [card] = drawCards(state, seat, 1);
     const top = topCard(state);
     if (isCardPlayable(card, top, state.currentColor)) {
@@ -387,6 +412,7 @@ function handleMove(move, state, seat, opts = {}) {
   if (move.pass === true) {
     if (state.phase === "drawn") {
       maybeClearVuln();
+      state.consecutiveEmptyPasses = 0;
       state.phase = "play";
       state.drawnCardId = null;
       state.currentPlayer = nextSeat(state, seat, 1);
@@ -396,6 +422,11 @@ function handleMove(move, state, seat, opts = {}) {
     const actions = computeLegalActions(state, seat);
     if (state.phase === "play" && actions.canPass) {
       maybeClearVuln();
+      state.consecutiveEmptyPasses = (state.consecutiveEmptyPasses || 0) + 1;
+      if (state.consecutiveEmptyPasses >= state.hands.length) {
+        resolveEmptyDeck(state);
+        return null;
+      }
       state.currentPlayer = nextSeat(state, seat, 1);
       state.lastEvent = { type: "pass-empty", actor: seat };
       return null;
@@ -418,6 +449,7 @@ function handleMove(move, state, seat, opts = {}) {
   }
 
   maybeClearVuln();
+  state.consecutiveEmptyPasses = 0;
 
   const prevColor = state.currentColor;
   const offenderHadColor =
@@ -606,6 +638,15 @@ function passAbandoned(state, seat) {
   state.phase = "play";
   state.drawnCardId = null;
   state.pendingWild4 = null;
+  state.consecutiveEmptyPasses = (state.consecutiveEmptyPasses || 0) + 1;
+  if (
+    state.drawPile.length === 0 &&
+    state.discardPile.length <= 1 &&
+    state.consecutiveEmptyPasses >= state.hands.length
+  ) {
+    resolveEmptyDeck(state);
+    return true;
+  }
   state.currentPlayer = nextSeat(state, seat, 1);
   state.lastEvent = { type: "pass-empty", actor: seat };
   return true;

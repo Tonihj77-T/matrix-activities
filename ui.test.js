@@ -431,6 +431,109 @@ test(
 );
 
 test(
+  "Federated players sharing a localpart are disambiguated across seat chips and turn banners",
+  { skip: !executablePath && "Chromium not available", timeout: 20000 },
+  async (t) => {
+    const room = "!fednames:local";
+    const alice1 = "@alice:one.test";
+    const alice2 = "@alice:two.test";
+    const bot = "@bot:local";
+    const origin = "https://activities.local";
+    const server = gateway(
+      {
+        BOT_ID: bot,
+        BOT_TOKEN: "test",
+        ORIGIN: origin,
+        HOMESERVER: "https://local",
+        ISSUERS:
+          '{"local":"https://local","one.test":"https://one.test","two.test":"https://two.test"}',
+        FRAMES: "https://client.local",
+        ROOMS: room,
+        DB: ":memory:",
+      },
+      async (url) =>
+        url.includes("userinfo")
+          ? Response.json({ sub: url.endsWith("a1") ? alice1 : alice2 })
+          : Response.json({
+              chunk: [alice1, alice2, bot].map((u) => ({
+                type: "m.room.member",
+                content: { membership: "join" },
+                event_id: "$" + u,
+                state_key: u,
+              })),
+            }),
+      { accessEphemeral: true },
+    );
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const localOrigin = "http://127.0.0.1:" + server.address().port;
+    const browser = await chromium.launch({
+      executablePath,
+      args: ["--no-sandbox"],
+    });
+    t.after(async () => {
+      await browser.close();
+      server.close();
+    });
+    const post = async (action, body, tok = "") => {
+      const res = await fetch(localOrigin + "/api/v1/" + action, {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          authorization: "Bearer " + tok,
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.ok, true, action + " failed with " + res.status);
+      return res.json();
+    };
+    const tok1 = (
+      await post("openid", { room, user: alice1, access_token: "a1" })
+    ).token;
+    const tok2 = (
+      await post("openid", { room, user: alice2, access_token: "a2" })
+    ).token;
+    let tbl = (await post("create", { game: "tictactoe" }, tok1)).table;
+    tbl = (await post("join", { id: tbl.id, revision: tbl.revision }, tok2))
+      .table;
+    tbl = (await post("start", { id: tbl.id, revision: tbl.revision }, tok1))
+      .table;
+    tbl = (
+      await post(
+        "move",
+        { id: tbl.id, revision: tbl.revision, row: 0, col: 0 },
+        tok1,
+      )
+    ).table;
+
+    const context = await browser.newContext();
+    await context.route("https://activities.local/**", async (route) => {
+      const req = route.request();
+      const res = await fetch(req.url().replace(origin, localOrigin), {
+        method: req.method(),
+        headers: req.headers(),
+        body: req.postData() || undefined,
+      });
+      await route.fulfill({
+        status: res.status,
+        headers: Object.fromEntries(res.headers.entries()),
+        body: Buffer.from(await res.arrayBuffer()),
+      });
+    });
+    const page = await context.newPage();
+    await page.addInitScript(
+      ({ storeKey, tok }) => window.sessionStorage.setItem(storeKey, tok),
+      { storeKey: "session" + JSON.stringify([room, alice1]), tok: tok1 },
+    );
+    await page.goto(
+      `${origin}/widget?roomId=${encodeURIComponent(room)}&userId=${encodeURIComponent(alice1)}`,
+    );
+    await page.getByText("alice (one.test) (du)").waitFor();
+    await page.getByText("Am Zug: alice (two.test)").waitFor();
+  },
+);
+
+test(
   "external game seats enforce every ancestor in nested Matrix clients",
   { skip: !executablePath && "Chromium not available", timeout: 30000 },
   async (t) => {
