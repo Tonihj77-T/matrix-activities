@@ -19,7 +19,26 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=high
       - run: npx prettier --check '*.js' '*.cjs' 'scripts/*.cjs' 'providers/**/*.js' 'providers/**/*.json' public/index.html public/style.css
-      - run: npm test
+      - name: Run npm test
+        shell: bash
+        run: |
+          set +e
+          npm test -- --test-reporter=tap 2>&1 | tee /tmp/npm-test.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            node -e '
+              const fs = require("node:fs");
+              const lines = fs.readFileSync("/tmp/npm-test.log", "utf8").split(/\r?\n/);
+              for (let i = 0; i < lines.length; i++) {
+                if (/^not ok\b/.test(lines[i])) {
+                  const snippet = lines.slice(i, i + 12).filter(Boolean).join(" | ").slice(0, 800);
+                  console.log("::error::" + snippet.replace(/%/g, "%25").replace(/\r/g, ""));
+                }
+              }
+            '
+          fi
+          rm -f /tmp/npm-test.log
+          exit "$rc"
       - run: node load.cjs
       - run: CHROMIUM="$(command -v google-chrome)" ./scripts/gamenest-ci.sh
       - run: CHROMIUM="$(command -v google-chrome)" ./integration.sh
