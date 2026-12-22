@@ -1,0 +1,33 @@
+name: Publish images
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: publish
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout SHA-256 repository
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push
+        run: |
+          owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          base="ghcr.io/${owner}/matrix-activities"
+          docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" -t "${base}:latest" -t "${base}:${GITHUB_SHA::12}" .
+          docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" -f Dockerfile.gamenest -t "${base}-gamenest:latest" -t "${base}-gamenest:${GITHUB_SHA::12}" .
+          for tag in "${base}:latest" "${base}:${GITHUB_SHA::12}" "${base}-gamenest:latest" "${base}-gamenest:${GITHUB_SHA::12}"; do
+            docker push "$tag"
+          done

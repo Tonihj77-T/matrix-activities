@@ -1,6 +1,7 @@
 services:
   activities:
-    build: .
+    image: ${ACTIVITIES_IMAGE:-ghcr.io/tonihj77-t/matrix-activities:latest}
+    pull_policy: always
     environment:
       ORIGIN: ${ORIGIN:-https://activities.tonihj77.de}
       HOMESERVER: ${HOMESERVER:-https://matrix.tonihj77.de}
@@ -69,9 +70,8 @@ services:
       - traefik.http.services.activities-scribbl.loadbalancer.server.port=3002
 
   gamenest:
-    build:
-      context: .
-      dockerfile: Dockerfile.gamenest
+    image: ${GAMENEST_IMAGE:-ghcr.io/tonihj77-t/matrix-activities-gamenest:latest}
+    pull_policy: always
     environment:
       PORT: "39818"
       GAMENEST_TOKEN: ${GAMENEST_TOKEN:?}
