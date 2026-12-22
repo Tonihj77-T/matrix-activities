@@ -4,6 +4,14 @@ Gemeinsam im Matrix-Raum spielen. Der Launcher läuft als Widget (Element, Sable
 
 Pro Raum können mehrere Tische gleichzeitig laufen (`MAX_TABLES_PER_ROOM`, Standard 8). Verlässt ein Teilnehmer eine laufende Partie, endet sie nicht mehr abrupt für alle: Bei 2-Personen-Spielen gewinnt die verbleibende Seite durch Aufgabe, bei 3+-Personen-Spielen und externen Plattformen läuft die Sitzung weiter und die Gastgeberrolle wandert automatisch weiter.
 
+## Screenshots
+
+| Zwei laufende Tische im selben Raum | Vier in einer Reihe nach zwölf Zügen |
+| --- | --- |
+| [![Lobby mit zwei laufenden Partien und Spielauswahl](docs/screenshots/lobby.png)](docs/screenshots/lobby.png) | [![Vier in einer Reihe aus Sicht von Alice](docs/screenshots/connect4.png)](docs/screenshots/connect4.png) |
+
+[Alle zehn Screenshots ansehen](docs/screenshots/README.md) · [Mobile Ansicht](docs/screenshots/README.md#mobil)
+
 ## Spiele und Provider-Schnittstelle
 
 Matrix Activities nutzt eine versionierte Provider-Schnittstelle (`providers/registry.js`, `apiVersion: 1`) für lokale Regelmodule und externe Spieleplattformen (`kind: "local" | "remote"`).
