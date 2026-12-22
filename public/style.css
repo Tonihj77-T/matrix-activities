@@ -342,8 +342,8 @@ button.card:not(:disabled) {
   body {
     padding: 10px;
   }
-  button,
-  a {
+  button:where(:not([hidden], .catalog button)),
+  a:where(:not([hidden])) {
     min-height: 44px;
     display: inline-flex;
     align-items: center;

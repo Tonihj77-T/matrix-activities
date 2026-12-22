@@ -141,6 +141,8 @@ test(
     assert.equal(callLoads, 1);
 
     const search = page.getByRole("searchbox");
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
     await search.fill("gamenest chinese chess");
     assert.equal(await page.locator(".catalog button:visible").count(), 1);
     await page.getByText("Xiangqi").waitFor({ timeout: 2000 });
@@ -149,6 +151,7 @@ test(
       .getByText("Keine Treffer in dieser Kategorie.")
       .waitFor({ timeout: 2000 });
     await search.fill("");
+    await page.setViewportSize(desktop);
     assert.equal(callLoads, 1);
 
     // Verify Call iframe has media permissions and layout toggles work.
