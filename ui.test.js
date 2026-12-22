@@ -192,3 +192,125 @@ test(
     assert.equal(callLoads, 1);
   },
 );
+
+test(
+  "external game seats enforce every ancestor in nested Matrix clients",
+  { skip: !executablePath && "Chromium not available", timeout: 30000 },
+  async (t) => {
+    const http = require("node:http"),
+      https = require("node:https"),
+      fs = require("node:fs"),
+      { once } = require("node:events");
+    const { loadProviders } = require("./providers/loader");
+    const dir = fs.mkdtempSync(
+      require("node:path").join(require("node:os").tmpdir(), "seat-tls-"),
+    );
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const key = dir + "/key",
+      cert = dir + "/cert";
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-x509",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=games.test",
+        "-keyout",
+        key,
+        "-out",
+        cert,
+      ],
+      { stdio: "ignore" },
+    );
+    const listen = async (s) => {
+      s.listen(0, "127.0.0.1");
+      await once(s, "listening");
+      t.after(() => {
+        s.closeAllConnections();
+        s.close();
+      });
+      return s.address().port;
+    };
+    const backend = http.createServer((req, res) => {
+      if (req.url === "/v1/lobby") {
+        res.setHeader("Content-Type", "application/json");
+        return res.end('{"lobbyId":"abc"}');
+      }
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; frame-ancestors 'self'; img-src 'self'",
+      );
+      res.setHeader("Content-Type", "text/html");
+      res.end("<strong>Game ready</strong>");
+    });
+    const upstream = "http://127.0.0.1:" + (await listen(backend));
+    const browser = await chromium.launch({
+      executablePath,
+      args: [
+        "--no-sandbox",
+        "--no-proxy-server",
+        "--host-resolver-rules=MAP *.test 127.0.0.1",
+      ],
+    });
+    t.after(() => browser.close());
+    const tls = { key: fs.readFileSync(key), cert: fs.readFileSync(cert) };
+    let target;
+    const hosts = https.createServer(tls, (req, res) => {
+      res.setHeader("Content-Type", "text/html");
+      if (req.headers.host.startsWith("activities.test:"))
+        res.end(
+          '<iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups" src="' +
+            target +
+            '"></iframe>',
+        );
+      else res.end('<iframe src="' + activities + '/widget"></iframe>');
+    });
+    const port = await listen(hosts);
+    const activities = "https://activities.test:" + port,
+      clients = ["https://sable.test:" + port, "https://element.test:" + port];
+    for (const type of ["vtt", "scribbl"]) {
+      const server = https.createServer({
+        key: fs.readFileSync(key),
+        cert: fs.readFileSync(cert),
+      });
+      const url = "https://games.test:" + (await listen(server));
+      const p = loadProviders({
+        ORIGIN: activities,
+        FRAMES: clients.join(" ") + " vector://vector",
+        PROVIDERS: JSON.stringify([{ type, url, upstream }]),
+      }).at(-1);
+      server.on("request", (req, res) => p.listener.emit("request", req, res));
+      t.after(() => p.shutdown());
+      const session = await p.createSession({ gameId: p.listGames()[0].id });
+      for (const client of [...clients, "https://unknown.test:" + port]) {
+        const page = await browser.newPage({ ignoreHTTPSErrors: true });
+        const launch = await p.issueLaunch({
+          ...session,
+          userId: "@player:test",
+        });
+        target = launch.url;
+        const blocked = clients.includes(client)
+          ? null
+          : page.waitForEvent("console", {
+              predicate: (m) => m.text().includes("frame-ancestors"),
+              timeout: 5000,
+            });
+        await page.goto(client);
+        const game = page
+          .frameLocator("iframe")
+          .frameLocator("iframe")
+          .getByText("Game ready");
+        if (blocked) {
+          await blocked;
+          assert.equal(await game.count(), 0);
+        } else await game.waitFor({ timeout: 4000 });
+        await page.close();
+      }
+    }
+  },
+);

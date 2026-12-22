@@ -89,6 +89,7 @@ function loadProviders(env = {}, request = fetch) {
           ...spec,
           port,
           frameOrigin: env.ORIGIN || "",
+          clientOrigins: (env.FRAMES || "").split(/\s+/).filter(Boolean),
         }),
       );
     } else providers.push(factory(spec, request));

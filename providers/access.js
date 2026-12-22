@@ -13,12 +13,24 @@ if(!r.ok)throw Error();location.replace((await r.json()).path)
 module.exports = function protect(provider, config) {
   const publicOrigin = new URL(config.url).origin;
   const upstream = new URL(config.upstream);
-  const frameOrigin = config.frameOrigin
-    ? new URL(config.frameOrigin).origin
-    : "";
-  const frameCsp = frameOrigin
-    ? "frame-ancestors " + frameOrigin
-    : "frame-ancestors 'none'";
+  // The browser checks the entire chain: Matrix client -> launcher -> game.
+  const ancestors = new Set(
+    config.frameOrigin
+      ? [config.frameOrigin, ...(config.clientOrigins ?? [])]
+      : [],
+  );
+  for (const origin of ancestors) {
+    if (origin === "vector://vector") continue;
+    const parsed = new URL(origin);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.origin !== origin ||
+      origin.includes("*")
+    )
+      throw Error("Invalid frame ancestor");
+  }
+  const frameCsp =
+    "frame-ancestors " + (ancestors.size ? [...ancestors].join(" ") : "'none'");
   if (
     upstream.protocol !== "http:" ||
     upstream.origin !== config.upstream ||
@@ -97,12 +109,18 @@ module.exports = function protect(provider, config) {
         res.destroy();
         return;
       }
-      const existingCsp = incoming.headers["content-security-policy"];
-      const csp = existingCsp
-        ? /frame-ancestors/i.test(existingCsp)
-          ? existingCsp.replace(/frame-ancestors[^;]*(;|$)/i, frameCsp + "$1")
-          : existingCsp + "; " + frameCsp
-        : frameCsp;
+      const csp = (incoming.headers["content-security-policy"] || "")
+        .split(",")
+        .map((policy) =>
+          [
+            ...policy
+              .split(";")
+              .map((d) => d.trim())
+              .filter((d) => d && !/^frame-ancestors(?:\s|$)/i.test(d)),
+            frameCsp,
+          ].join("; "),
+        )
+        .join(", ");
       const h = {
         ...incoming.headers,
         "cache-control": "private, no-store",
