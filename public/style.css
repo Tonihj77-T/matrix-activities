@@ -458,6 +458,7 @@ code {
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex: 1 1 200px;
 }
 
 .table-card-info {
@@ -1173,7 +1174,7 @@ section.catalog button.game-card[hidden] {
 }
 
 .c4-drop-col {
-  aspect-ratio: 1.4;
+  aspect-ratio: 1.9;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1216,7 +1217,7 @@ section.catalog button.game-card[hidden] {
 .c4-frame {
   width: min(100%, 490px);
   padding: 12px;
-  border-radius: 16px;
+  border-radius: 16px 16px 4px 4px;
   background: linear-gradient(180deg, #275db3 0%, #1c478f 55%, #163974 100%);
   border: 1px solid rgba(130, 178, 255, 0.32);
   box-shadow:
@@ -1313,9 +1314,9 @@ section.catalog button.game-card[hidden] {
 }
 
 .c4-base {
-  width: min(104%, 510px);
+  width: min(100%, 490px);
   height: 12px;
-  margin-top: -2px;
+  margin-top: -1px;
   border-radius: 0 0 10px 10px;
   background: linear-gradient(180deg, #16376e, #0e2449);
   border: 1px solid rgba(130, 178, 255, 0.22);
@@ -1666,14 +1667,6 @@ section.catalog button.game-card[hidden] {
   letter-spacing: 0.08em;
 }
 
-.card-wild-mark {
-  position: absolute;
-  font-size: 0.62rem;
-  font-weight: 800;
-  color: #ffffff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-
 /* Card Back */
 .playing-card.card-back {
   background: linear-gradient(155deg, #1b434d 0%, #102a33 100%);
@@ -1706,8 +1699,10 @@ section.catalog button.game-card[hidden] {
     0 8px 18px rgba(0, 0, 0, 0.45);
 }
 
-.pile-draw-btn.is-actionable:hover {
+button.pile-draw-btn.is-actionable:hover:not(:disabled) {
   transform: translateY(-3px);
+  background: linear-gradient(155deg, #21515d 0%, #14343f 100%);
+  border-color: #ffffff;
 }
 
 .pile-draw-btn:disabled {
@@ -1777,8 +1772,9 @@ section.catalog button.game-card[hidden] {
   color: #18232f;
 }
 
-.suit-choice-btn:hover {
+button.suit-choice-btn:hover:not(:disabled) {
   background: #ffffff;
+  border-color: var(--accent);
   transform: translateY(-2px);
 }
 
@@ -1820,7 +1816,7 @@ section.catalog button.game-card[hidden] {
     0 8px 16px rgba(0, 0, 0, 0.4);
 }
 
-.hand-card-btn.is-playable:hover {
+button.hand-card-btn.is-playable:hover:not(:disabled) {
   transform: translateY(-7px);
   background: linear-gradient(165deg, #ffffff 0%, #faf3e4 100%);
   border-color: var(--accent);
@@ -1854,8 +1850,9 @@ section.catalog button.game-card[hidden] {
   gap: 8px;
 }
 
-.hidden-pick-btn:hover {
+button.hidden-pick-btn:hover:not(:disabled) {
   transform: translateY(-6px);
+  background: linear-gradient(155deg, #21515d 0%, #14343f 100%);
   border-color: #ffffff;
 }
 
@@ -2011,21 +2008,8 @@ section.catalog button.game-card[hidden] {
   font-weight: 600;
 }
 
-/* Consistent active table card wrapping & Connect 4 base fit */
-.table-card-lead {
-  flex: 1 1 200px;
-}
-
 .game-card small {
   font-size: 0.8rem;
-}
-
-.c4-base {
-  width: min(100%, 490px);
-}
-
-.c4-drop-col {
-  aspect-ratio: 1.9;
 }
 
 @media (hover: none) {

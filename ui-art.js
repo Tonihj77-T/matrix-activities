@@ -801,13 +801,21 @@ export function gameIconSvg(gameId, category = "board") {
       svg,
     );
     svgEl(
-      "rect",
-      { x: 3, y: 3, width: 15, height: 15, fill: "#cbb08c", opacity: 0.7 },
+      "path",
+      {
+        d: "M9 3 H18 V18 H3 V9 A6 6 0 0 1 9 3 Z",
+        fill: "#cbb08c",
+        opacity: 0.72,
+      },
       svg,
     );
     svgEl(
-      "rect",
-      { x: 18, y: 18, width: 15, height: 15, fill: "#cbb08c", opacity: 0.7 },
+      "path",
+      {
+        d: "M18 18 H33 V27 A6 6 0 0 1 27 33 H18 Z",
+        fill: "#cbb08c",
+        opacity: 0.72,
+      },
       svg,
     );
     svgEl(

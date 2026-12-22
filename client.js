@@ -63,6 +63,7 @@ let token = sessions.getItem(store),
   pendingPromotion = null,
   pendingSuitCard = null,
   pendingConfirm = null,
+  pendingHandoff = null,
   rulesOpen = false,
   busy = false,
   polling = false,
@@ -386,6 +387,7 @@ function reset() {
   pendingPromotion = null;
   pendingSuitCard = null;
   pendingConfirm = null;
+  pendingHandoff = null;
   rulesOpen = false;
   flipOverrides.clear();
   clearExternalStage();
@@ -521,8 +523,20 @@ async function sync(
 
   const key = JSON.stringify({ result, inLobby, categoryFilter });
   if (last !== key) {
-    const nextTableKey = result.table
-      ? result.table.id + ":" + result.table.revision
+    const prevTable = current?.table;
+    const nextTable = result.table;
+    if (
+      prevTable &&
+      nextTable &&
+      prevTable.id === nextTable.id &&
+      (prevTable.players.indexOf(result.user) !==
+        nextTable.players.indexOf(result.user) ||
+        (prevTable.state?.winner !== null && nextTable.state?.winner === null))
+    ) {
+      flipOverrides.delete(nextTable.id);
+    }
+    const nextTableKey = nextTable
+      ? nextTable.id + ":" + nextTable.revision
       : "lobby";
     const tableChanged = nextTableKey !== lastTableKey;
     if (tableChanged) {
@@ -530,7 +544,7 @@ async function sync(
       pendingPromotion = null;
       pendingSuitCard = null;
       pendingConfirm = null;
-      if (!result.table || result.table.id !== current?.table?.id) {
+      if (!nextTable || nextTable.id !== prevTable?.id) {
         rulesOpen = false;
       }
       lastTableKey = nextTableKey;
@@ -604,20 +618,28 @@ function draw() {
       T("Im Browser fortsetzen", "Continue in browser"),
       async () => {
         const { code } = await api("handoff");
-        ctxActions.querySelectorAll(".handoff-link").forEach((n) => n.remove());
-        const a = el(
-          "a",
-          T("Jetzt öffnen (60 s)", "Open now (60 s)"),
-          ctxActions,
-          "compact primary handoff-link",
-        );
-        a.href = "/#" + code;
-        a.target = "_blank";
-        a.rel = "noopener";
+        pendingHandoff = { code, expiresAt: Date.now() + 60000 };
+        draw();
       },
       ctxActions,
       "compact ghost-btn",
     );
+    if (pendingHandoff && pendingHandoff.expiresAt > Date.now()) {
+      const a = el(
+        "a",
+        T("Jetzt öffnen (60 s)", "Open now (60 s)"),
+        ctxActions,
+        "compact primary handoff-link",
+      );
+      a.href = "/#" + pendingHandoff.code;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.onclick = () => {
+        pendingHandoff = null;
+      };
+    } else {
+      pendingHandoff = null;
+    }
   }
   btn(
     T("Abmelden", "Sign out"),
@@ -764,7 +786,7 @@ function draw() {
         fb.type = "button";
         fb.onclick = () => {
           categoryFilter = c;
-          last = "";
+          last = JSON.stringify({ result: current, inLobby, categoryFilter });
           draw();
         };
       }
@@ -1097,6 +1119,7 @@ function draw() {
         pendingConfirm.confirmLabel,
         async () => {
           pendingConfirm = null;
+          draw();
           await handler();
         },
         actions,
