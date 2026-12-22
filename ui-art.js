@@ -381,7 +381,7 @@ export function xiangqiPieceEl(type, side) {
 }
 
 // Full Xiangqi grid overlay with Palace diagonals and Chu-Han River
-export function xiangqiBoardSvg() {
+export function xiangqiBoardSvg(flipped = false) {
   const svg = svgEl("svg", {
     viewBox: "0 0 90 100",
     class: "board-underlay xq-underlay",
@@ -427,7 +427,7 @@ export function xiangqiBoardSvg() {
   svgEl("line", { x1: 35, y1: 75, x2: 55, y2: 95, ...lineStyle }, svg);
   svgEl("line", { x1: 55, y1: 75, x2: 35, y2: 95, ...lineStyle }, svg);
 
-  // River labels
+  // River labels (swap sides when viewed from Black's perspective)
   const t1 = svgEl(
     "text",
     {
@@ -441,7 +441,7 @@ export function xiangqiBoardSvg() {
     },
     svg,
   );
-  t1.textContent = "楚 河";
+  t1.textContent = flipped ? "漢 界" : "楚 河";
   const t2 = svgEl(
     "text",
     {
@@ -455,7 +455,7 @@ export function xiangqiBoardSvg() {
     },
     svg,
   );
-  t2.textContent = "漢 界";
+  t2.textContent = flipped ? "楚 河" : "漢 界";
   return svg;
 }
 
@@ -581,10 +581,13 @@ export function formatRank(rank) {
   return String(map[rank] || rank);
 }
 
-export function buildPlayingCardContent(el, rankRaw, suitRaw) {
+export function buildPlayingCardContent(el, rankRaw, suitRaw, options = {}) {
   const suitKey = normalizeSuit(suitRaw);
   const isJoker = !suitKey;
   const rank = isJoker ? "JOKER" : formatRank(rankRaw);
+  const isWild = Boolean(
+    !isJoker && options.wildRank && rank === options.wildRank,
+  );
   el.classList.add("playing-card");
   if (isJoker) {
     el.classList.add("is-joker");
@@ -593,6 +596,7 @@ export function buildPlayingCardContent(el, rankRaw, suitRaw) {
       isRedSuit(suitKey) ? "suit-red" : "suit-black",
       "suit-" + suitKey,
     );
+    if (isWild) el.classList.add("is-wild");
   }
 
   const top = document.createElement("span");
@@ -610,10 +614,10 @@ export function buildPlayingCardContent(el, rankRaw, suitRaw) {
     lbl.className = "card-joker-label";
     lbl.textContent = "JOKER";
     center.append(lbl);
-  } else if (rank === "8") {
+  } else if (isWild) {
     const wild = document.createElement("span");
-    wild.className = "card-wild-mark";
-    wild.textContent = "8";
+    wild.className = "card-wild-badge";
+    wild.textContent = "WILD";
     center.append(wild);
   }
 

@@ -60,10 +60,15 @@ let token = sessions.getItem(store),
   ready = false,
   current,
   selected,
+  pendingPromotion = null,
+  pendingSuitCard = null,
+  pendingConfirm = null,
+  rulesOpen = false,
   busy = false,
   polling = false,
   syncSeq = 0,
   last = "",
+  lastTableKey = "",
   activeTableId = null,
   inLobby = false,
   categoryFilter = "all",
@@ -376,6 +381,13 @@ function reset() {
   activeTableId = null;
   inLobby = false;
   last = "";
+  lastTableKey = "";
+  selected = null;
+  pendingPromotion = null;
+  pendingSuitCard = null;
+  pendingConfirm = null;
+  rulesOpen = false;
+  flipOverrides.clear();
   clearExternalStage();
   updateCallPane();
   login();
@@ -389,22 +401,25 @@ async function enter(data) {
 
 function login() {
   root.replaceChildren();
-  el("h1", T("Gemeinsam spielen", "Play together"));
+  const card = el("div", "", root, "auth-card");
+  el("h1", T("Gemeinsam spielen", "Play together"), card);
   el(
     "p",
     T(
       "Dein Anruf läuft in Matrix weiter. Für den Spieltisch muss der Bot im Raum sein.",
       "Your call stays in Matrix. The bot must be in the room.",
     ),
+    card,
   );
   if (widget) {
+    const widgetRow = el("div", "", card, "auth-actions");
     const w = btn(
       T("Mit Matrix anmelden", "Sign in with Matrix"),
       async () => {
         const { access_token } = await widget.requestOpenIDConnectToken();
         await enter(await api("openid", { room, user, access_token }));
       },
-      root,
+      widgetRow,
       "primary",
     );
     w.disabled = !ready;
@@ -413,19 +428,20 @@ function login() {
         ready = true;
         w.disabled = false;
       });
-    const a = el("a", T("Browser öffnen", "Open browser"));
+    const a = el("a", T("Browser öffnen", "Open browser"), widgetRow);
     a.href = "/?roomId=" + encodeURIComponent(room);
     a.target = "_blank";
     a.rel = "noopener";
   }
   function field(name, value) {
-    const label = el("label", name),
+    const label = el("label", name, card, "auth-field"),
       input = el("input", "", label);
     input.value = value;
     return input;
   }
   const r = field(T("Raum-ID", "Room ID"), room),
     u = field(T("Matrix-Benutzer-ID", "Matrix user ID"), user);
+  const submitRow = el("div", "", card, "auth-actions");
   btn(
     T("Bestätigungscode anfordern", "Request confirmation code"),
     async () => {
@@ -434,25 +450,29 @@ function login() {
         user: u.value.trim(),
       });
       root.replaceChildren();
-      el("h1", T("Im Raum bestätigen", "Confirm in room"));
+      const confirmCard = el("div", "", root, "auth-card");
+      el("h1", T("Im Raum bestätigen", "Confirm in room"), confirmCard);
       el(
         "p",
         T(
           "Sende diesen Befehl innerhalb von zwei Minuten in den angegebenen Raum. Bestätige nur eigene Anfragen.",
           "Send this command in the room within two minutes. Only confirm your own requests.",
         ),
+        confirmCard,
       );
-      el("p", r.value);
-      el("code", command);
-      el("p", "");
+      el("p", r.value, confirmCard, "auth-room");
+      el("code", command, confirmCard, "auth-code");
+      const actions = el("div", "", confirmCard, "auth-actions");
       btn(
         T("Gesendet, anmelden", "Sent, sign in"),
         async () => enter(await api("confirm", { proof })),
-        root,
+        actions,
         "primary",
       );
-      btn(T("Zurück", "Back"), login);
+      btn(T("Zurück", "Back"), login, actions, "ghost-btn");
     },
+    submitRow,
+    widget ? "" : "primary",
   );
 }
 
@@ -477,6 +497,9 @@ async function sync(
   if (action === "create" || action === "join") {
     inLobby = false;
     activeTableId = result.table?.id || null;
+  } else if (action === "rematch") {
+    if (result.table?.id) flipOverrides.delete(result.table.id);
+    activeTableId = result.table?.id || null;
   } else if (action === "close" || action === "leave") {
     inLobby = true;
     activeTableId = null;
@@ -498,11 +521,43 @@ async function sync(
 
   const key = JSON.stringify({ result, inLobby, categoryFilter });
   if (last !== key) {
-    selected = null;
+    const nextTableKey = result.table
+      ? result.table.id + ":" + result.table.revision
+      : "lobby";
+    const tableChanged = nextTableKey !== lastTableKey;
+    if (tableChanged) {
+      selected = null;
+      pendingPromotion = null;
+      pendingSuitCard = null;
+      pendingConfirm = null;
+      if (!result.table || result.table.id !== current?.table?.id) {
+        rulesOpen = false;
+      }
+      lastTableKey = nextTableKey;
+    }
+    // Preserve search box focus & cursor when a background poll updates the lobby
+    const activeEl = document.activeElement;
+    const restoreSearch = activeEl?.classList?.contains("catalog-search")
+      ? {
+          start: activeEl.selectionStart,
+          end: activeEl.selectionEnd,
+        }
+      : null;
     current = result;
     last = key;
     updateCallPane();
     draw();
+    if (restoreSearch) {
+      const box = root.querySelector(".catalog-search");
+      if (box) {
+        box.focus();
+        try {
+          box.setSelectionRange(restoreSearch.start, restoreSearch.end);
+        } catch {
+          // ignore
+        }
+      }
+    }
   }
 }
 
@@ -528,7 +583,7 @@ function seatSwatchClass(gameId, seatIdx) {
   if (gameId === "chinesechess") return "swatch-xq-" + (seatIdx % 2);
   if (gameId === "gomoku") return "swatch-gomoku-" + (seatIdx % 2);
   if (gameId === "tictactoe") return "swatch-ttt-" + (seatIdx % 2);
-  return "swatch-p" + (seatIdx % 4);
+  return null;
 }
 
 function draw() {
@@ -746,13 +801,16 @@ function draw() {
       }
       const playersText =
         (g.min === g.max ? String(g.min) : g.min + "–" + g.max) +
-        T(" Personen", " players");
+        T(" Pers.", " pl.");
+      const cleanDuration = g.duration
+        ? g.duration.replace(/^~\s*/, "").replace(/ /g, "\u00a0")
+        : "";
       el(
         "small",
         playersText +
           " · " +
           categoryLabel(g.category) +
-          (g.duration ? " · " + g.duration.replace(/ /g, "\u00a0") : ""),
+          (cleanDuration ? " · " + cleanDuration : ""),
         body,
       );
     }
@@ -810,7 +868,8 @@ function draw() {
           (isWinner ? " is-winner" : "") +
           (hasLeft ? " is-left" : ""),
       );
-      el("span", "", chip, "seat-swatch " + seatSwatchClass(t.game, j));
+      const swatchCls = seatSwatchClass(t.game, j);
+      if (swatchCls) el("span", "", chip, "seat-swatch " + swatchCls);
       const nameEl = el(
         "span",
         shortName(p) + (j === i ? T(" (du)", " (you)") : ""),
@@ -831,6 +890,11 @@ function draw() {
       else if (s?.scores && s.scores[j] !== undefined)
         el("span", String(s.scores[j]), chip, "badge count-badge");
     });
+
+    const askConfirm = (id, message, confirmLabel, danger, onConfirm) => {
+      pendingConfirm = { id, message, confirmLabel, danger, onConfirm };
+      draw();
+    };
 
     if (kind === "remote" && t.remote?.started) {
       if (activeSeat) {
@@ -870,37 +934,38 @@ function draw() {
       if (current.canAnnounce)
         btn(
           T("Im Raum ankündigen", "Announce in room"),
-          async () => {
-            if (
-              !confirm(
-                T(
-                  "Der Bot veröffentlicht Spielname und Raumlink im Matrix-Raum. Senden?",
-                  "The bot will post the game title and room link in this Matrix room. Send?",
-                ),
-              )
-            )
-              return;
-            try {
-              await api("announce", { id: t.id, revision: t.revision });
-              await sync();
-              notice.textContent = T(
-                "Ankündigung gesendet.",
-                "Announcement sent.",
-              );
-            } catch (e) {
-              if (e.status === 412)
-                notice.textContent = T(
-                  "Keine Ankündigungen in verschlüsselten Räumen.",
-                  "Announcements are disabled in encrypted rooms.",
-                );
-              else if (e.status === 422)
-                notice.textContent = T(
-                  "Du und der Bot brauchen Schreibrechte.",
-                  "You and the bot need permission to send messages.",
-                );
-              else throw e;
-            }
-          },
+          () =>
+            askConfirm(
+              "announce",
+              T(
+                "Der Bot veröffentlicht Spielname und Raumlink im Matrix-Raum.",
+                "The bot will post the game title and room link in this Matrix room.",
+              ),
+              T("Jetzt senden", "Send now"),
+              false,
+              async () => {
+                try {
+                  await api("announce", { id: t.id, revision: t.revision });
+                  await sync();
+                  notice.textContent = T(
+                    "Ankündigung gesendet.",
+                    "Announcement sent.",
+                  );
+                } catch (e) {
+                  if (e.status === 412)
+                    notice.textContent = T(
+                      "Keine Ankündigungen in verschlüsselten Räumen.",
+                      "Announcements are disabled in encrypted rooms.",
+                    );
+                  else if (e.status === 422)
+                    notice.textContent = T(
+                      "Du und der Bot brauchen Schreibrechte.",
+                      "You and the bot need permission to send messages.",
+                    );
+                  else throw e;
+                }
+              },
+            ),
           waitActions,
         );
       if (activeSeat) {
@@ -909,8 +974,31 @@ function draw() {
         btn(
           T("Raumlink kopieren", "Copy room link"),
           async () => {
-            await navigator.clipboard.writeText(link.href);
-            notice.textContent = T("Link kopiert", "Link copied");
+            try {
+              if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(link.href);
+                notice.textContent = T("Link kopiert", "Link copied");
+                return;
+              }
+            } catch {
+              // Fall back below when widget iframe blocks clipboard API
+            }
+            const ta = document.createElement("textarea");
+            ta.value = link.href;
+            ta.setAttribute("readonly", "");
+            ta.className = "sr-copy";
+            document.body.append(ta);
+            ta.select();
+            let ok = false;
+            try {
+              ok = document.execCommand("copy");
+            } catch {
+              ok = false;
+            }
+            ta.remove();
+            notice.textContent = ok
+              ? T("Link kopiert", "Link copied")
+              : T("Raumlink: ", "Room link: ") + link.href;
           },
           waitActions,
         );
@@ -973,6 +1061,20 @@ function draw() {
           selected = next;
           draw();
         },
+        pendingPromotion,
+        setPendingPromotion: (next) => {
+          pendingPromotion = next;
+          draw();
+        },
+        pendingSuitCard,
+        setPendingSuitCard: (next) => {
+          pendingSuitCard = next;
+          draw();
+        },
+        rulesOpen,
+        setRulesOpen: (next) => {
+          rulesOpen = Boolean(next);
+        },
         flipped,
         toggleFlip: () => {
           flipOverrides.set(t.id, !flipped);
@@ -984,24 +1086,58 @@ function draw() {
       });
     }
 
+    // Inline confirmation bar (works inside sandboxed Matrix widget iframes without window.confirm)
+    if (pendingConfirm) {
+      const bar = el("div", "", root, "confirm-bar");
+      bar.setAttribute("role", "alertdialog");
+      el("span", pendingConfirm.message, bar, "confirm-msg");
+      const actions = el("div", "", bar, "btn-group");
+      const handler = pendingConfirm.onConfirm;
+      btn(
+        pendingConfirm.confirmLabel,
+        async () => {
+          pendingConfirm = null;
+          await handler();
+        },
+        actions,
+        pendingConfirm.danger ? "danger-btn compact" : "primary compact",
+      );
+      btn(
+        T("Abbrechen", "Cancel"),
+        () => {
+          pendingConfirm = null;
+          draw();
+        },
+        actions,
+        "ghost-btn compact",
+      );
+    }
+
     const ctrlRow = el("div", "", root, "table-controls");
     const isLive = Boolean((s && s.winner === null) || t.remote?.started);
     if (activeSeat) {
       btn(
         T("Verlassen", "Leave"),
         () => {
+          if (!isLive) return sync("leave");
           const isTwoPlayerLive =
             kind === "local" && s && s.winner === null && activeCount === 2;
           const msg = isTwoPlayerLive
             ? T(
-                "Wenn du verlässt, gewinnt die Gegenseite durch Aufgabe. Fortfahren?",
-                "Leaving forfeits the match to your opponent. Continue?",
+                "Wenn du verlässt, gewinnt die Gegenseite durch Aufgabe.",
+                "Leaving forfeits the match to your opponent.",
               )
             : T(
                 "Tisch verlassen? Andere Teilnehmer können weiterspielen.",
                 "Leave this table? Other participants can continue playing.",
               );
-          if (!isLive || confirm(msg)) return sync("leave");
+          askConfirm(
+            "leave",
+            msg,
+            T("Jetzt verlassen", "Leave now"),
+            true,
+            () => sync("leave"),
+          );
         },
         ctrlRow,
         "ghost-btn",
@@ -1011,16 +1147,17 @@ function draw() {
       btn(
         T("Tisch schließen", "Close table"),
         () => {
-          if (
-            !isLive ||
-            confirm(
-              T(
-                "Tisch für alle schließen? Laufende Partie wird beendet.",
-                "Close table for everyone? The active game will end.",
-              ),
-            )
-          )
-            return sync("close");
+          if (!isLive) return sync("close");
+          askConfirm(
+            "close",
+            T(
+              "Tisch für alle schließen? Laufende Partie wird beendet.",
+              "Close table for everyone? The active game will end.",
+            ),
+            T("Tisch schließen", "Close table"),
+            true,
+            () => sync("close"),
+          );
         },
         ctrlRow,
         "danger-btn",
@@ -1031,16 +1168,25 @@ function draw() {
 
 if (window.parent !== window && params.get("widgetId")) {
   document.body.classList.add("widget-mode");
-  const host = new URL(
-    location.ancestorOrigins?.[0] ||
-      document.referrer ||
-      params.get("parentUrl") ||
-      location.origin,
-  );
-  const parentOrigin =
-    host.protocol === "vector:" && host.host === "vector"
-      ? "vector://vector"
-      : host.origin;
+  let parentOrigin = location.origin;
+  for (const candidate of [
+    location.ancestorOrigins?.[0],
+    document.referrer,
+    params.get("parentUrl"),
+    location.origin,
+  ]) {
+    if (!candidate || candidate === "null") continue;
+    try {
+      const host = new URL(candidate);
+      parentOrigin =
+        host.protocol === "vector:" && host.host === "vector"
+          ? "vector://vector"
+          : host.origin;
+      break;
+    } catch {
+      // try next candidate
+    }
+  }
   widget = new WidgetApi(params.get("widgetId"), parentOrigin);
   widget.start();
 }

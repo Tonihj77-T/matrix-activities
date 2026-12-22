@@ -104,6 +104,16 @@ function adapt(id, version, manifest, load) {
         if (view.legalActions?.canDraw) {
           return engine.handleMove({ draw: true }, state, seat) === null;
         }
+        const opt = view.legalActions?.playOptions?.[0];
+        if (opt) {
+          return (
+            engine.handleMove(
+              { cardId: opt.cardId, suit: opt.calledSuits?.[0] },
+              state,
+              seat,
+            ) === null
+          );
+        }
         return false;
       }
       if (renderer === "pairs") {
@@ -183,22 +193,33 @@ function adapt(id, version, manifest, load) {
           }
         }
         if (game === "chess") {
+          const order = { Q: 0, R: 1, B: 2, N: 3, P: 4 };
           const captured = [[], []];
           for (const [idx, mv] of moveHistory.entries()) {
             if (mv.captured) captured[idx % 2].push(mv.captured.toUpperCase());
           }
-          safe.captured = captured;
-          try {
-            const { Chess } = require("../vendor/vendor/chessjs");
-            safe.inCheck = Boolean(
-              state.fen && new Chess(state.fen).in_check(),
-            );
-          } catch {
-            safe.inCheck = false;
+          for (const list of captured) {
+            list.sort((a, b) => (order[a] ?? 9) - (order[b] ?? 9));
           }
+          safe.captured = captured;
+          if (state._inCheckFen !== state.fen) {
+            try {
+              const { Chess } = require("../vendor/vendor/chessjs");
+              state._inCheckVal = Boolean(
+                state.fen && new Chess(state.fen).in_check(),
+              );
+            } catch {
+              state._inCheckVal = false;
+            }
+            state._inCheckFen = state.fen;
+          }
+          safe.inCheck = Boolean(state._inCheckVal);
         }
         if (game === "chinesechess") {
           safe.inCheck = Boolean(tail?.check);
+        }
+        if (game === "reversi" && winner === null && tail) {
+          safe.passedTurn = tail.player === currentPlayer;
         }
       }
       if (

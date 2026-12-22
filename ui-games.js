@@ -13,7 +13,7 @@ import {
   xiangqiPieceEl,
 } from "./ui-art";
 
-const PIECE_NAMES = {
+const CHESS_NAMES = {
   de: {
     K: "König",
     Q: "Dame",
@@ -22,13 +22,32 @@ const PIECE_NAMES = {
     N: "Springer",
     P: "Bauer",
   },
+  en: { K: "King", Q: "Queen", R: "Rook", B: "Bishop", N: "Knight", P: "Pawn" },
+};
+
+const CHECKERS_NAMES = {
+  de: { P: "Stein", K: "Dame" },
+  en: { P: "Man", K: "King" },
+};
+
+const XIANGQI_NAMES = {
+  de: {
+    K: "General",
+    A: "Berater",
+    E: "Elefant",
+    R: "Turm",
+    H: "Pferd",
+    C: "Kanone",
+    P: "Soldat",
+  },
   en: {
-    K: "King",
-    Q: "Queen",
-    R: "Rook",
-    B: "Bishop",
-    N: "Knight",
-    P: "Pawn",
+    K: "General",
+    A: "Advisor",
+    E: "Elephant",
+    R: "Chariot",
+    H: "Horse",
+    C: "Cannon",
+    P: "Soldier",
   },
 };
 
@@ -40,17 +59,6 @@ const SUIT_NAMES = {
     hearts: "Hearts",
     diamonds: "Diamonds",
   },
-};
-
-const SUIT_SYMBOLS = {
-  clubs: "♣",
-  spades: "♠",
-  hearts: "♥",
-  diamonds: "♦",
-  c: "♣",
-  s: "♠",
-  h: "♥",
-  d: "♦",
 };
 
 const RULES_COPY = {
@@ -118,20 +126,22 @@ export function shortName(mxid) {
   return mxid;
 }
 
-function renderRulesHint(gameId, parent, T) {
+function renderRulesHint(gameId, parent, ctx) {
   const copy = RULES_COPY[gameId];
   if (!copy) return;
   const details = make("details", "", parent, "rules-hint");
-  make("summary", T("Spielregeln", "How to play"), details);
-  make("p", T(copy[0], copy[1]), details);
+  if (ctx.rulesOpen) details.open = true;
+  details.ontoggle = () => ctx.setRulesOpen?.(details.open);
+  make("summary", ctx.T("Spielregeln", "How to play"), details);
+  make("p", ctx.T(copy[0], copy[1]), details);
 }
 
-function renderScoreBar(scores, labels, classes, parent) {
+function renderScoreBar(scores, labels, classes, themeCls, parent) {
   if (!scores) return;
   const s0 = Number(scores[0] || 0);
   const s1 = Number(scores[1] || 0);
   const total = Math.max(1, s0 + s1);
-  const bar = make("div", "", parent, "score-strip");
+  const bar = make("div", "", parent, "score-strip " + themeCls);
   const top = make("div", "", bar, "score-strip-head");
   const left = make("span", "", top, "score-side");
   make("span", "", left, "token-dot " + classes[0]);
@@ -144,34 +154,47 @@ function renderScoreBar(scores, labels, classes, parent) {
   fill.style.setProperty("--pct", Math.round((s0 / total) * 100) + "%");
 }
 
-function renderShedding(ctx) {
-  const { container, s, t, seat, turn, T, de, onMove } = ctx;
-  const suitNames = de ? SUIT_NAMES.de : SUIT_NAMES.en;
-  const table = make("div", "", container, "card-table");
-
-  // Opponents overview strip
+function renderOpponentsStrip(table, t, s, seat) {
   const others = t.players
     .map((p, idx) => ({ p, idx }))
     .filter(({ idx }) => idx !== seat);
-  if (others.length) {
-    const oppRow = make("div", "", table, "card-opponents");
-    for (const { p, idx } of others) {
-      const count = s.handSizes?.[idx] ?? 0;
-      const chip = make(
-        "div",
-        "",
-        oppRow,
-        "opp-seat" +
-          (s.currentPlayer === idx && s.winner === null ? " is-turn" : ""),
-      );
-      const name = make("span", shortName(p), chip, "opp-name");
-      name.title = p;
-      const fan = make("span", "", chip, "opp-cards");
-      const fanCount = Math.min(5, Math.max(0, count));
-      for (let k = 0; k < fanCount; k++) make("span", "", fan, "mini-back");
-      make("span", String(count), chip, "opp-count");
-    }
+  if (!others.length) return;
+  const oppRow = make("div", "", table, "card-opponents");
+  for (const { p, idx } of others) {
+    const count = s.handSizes?.[idx] ?? 0;
+    const chip = make(
+      "div",
+      "",
+      oppRow,
+      "opp-seat" +
+        (s.currentPlayer === idx && s.winner === null ? " is-turn" : ""),
+    );
+    const name = make("span", shortName(p), chip, "opp-name");
+    name.title = p;
+    const fan = make("span", "", chip, "opp-cards");
+    const fanCount = Math.min(5, Math.max(0, count));
+    for (let k = 0; k < fanCount; k++) make("span", "", fan, "mini-back");
+    make("span", String(count), chip, "opp-count");
   }
+}
+
+function renderShedding(ctx) {
+  const {
+    container,
+    s,
+    t,
+    seat,
+    turn,
+    T,
+    de,
+    onMove,
+    pendingSuitCard,
+    setPendingSuitCard,
+  } = ctx;
+  const suitNames = de ? SUIT_NAMES.de : SUIT_NAMES.en;
+  const table = make("div", "", container, "card-table");
+
+  renderOpponentsStrip(table, t, s, seat);
 
   // Center table: Draw pile + Discard pile + Active suit badge
   const center = make("div", "", table, "card-center-area");
@@ -204,13 +227,17 @@ function renderShedding(ctx) {
   const discardWrap = make("div", "", center, "pile-slot");
   const discardCard = make("div", "", discardWrap, "discard-card");
   if (s.discardTop) {
-    buildPlayingCardContent(discardCard, s.discardTop.rank, s.discardTop.suit);
+    buildPlayingCardContent(discardCard, s.discardTop.rank, s.discardTop.suit, {
+      wildRank: "8",
+    });
+    const dSuit = normalizeSuit(s.discardTop.suit);
     discardCard.setAttribute(
       "aria-label",
       T("Ablage", "Discard") +
         " " +
         formatRank(s.discardTop.rank) +
-        (SUIT_SYMBOLS[s.discardTop.suit] || ""),
+        " " +
+        (suitNames[dSuit] || ""),
     );
   }
   make("span", T("Ablage", "Discard"), discardWrap, "pile-caption");
@@ -222,20 +249,47 @@ function renderShedding(ctx) {
     "div",
     "",
     suitWrap,
-    "active-suit-pill " + (isRedSuit(activeSuit) ? "suit-red" : "suit-black"),
+    "active-suit-pill " +
+      (activeSuit
+        ? isRedSuit(activeSuit)
+          ? "suit-red"
+          : "suit-black"
+        : "suit-neutral"),
   );
   if (activeSuit) suitBadge.append(suitSvg(activeSuit, "active-suit-svg"));
-  make("span", suitNames[activeSuit] || "?", suitBadge);
+  make(
+    "span",
+    activeSuit ? suitNames[activeSuit] : T("Farbe offen", "Choose suit"),
+    suitBadge,
+  );
   make("span", T("Aktive Farbe", "Active suit"), suitWrap, "pile-caption");
 
-  // Suit picker (for 8s or initial suit)
-  const pickArea = make("div", "", table, "suit-picker-slot");
-  function openSuitPicker(list, cardId) {
-    pickArea.replaceChildren();
-    const box = make("div", "", pickArea, "suit-picker");
-    make("strong", T("Wähle die nächste Farbe", "Choose the next suit"), box);
+  // Suit picker (controlled state so background polling does not wipe it)
+  const initialChoices = turn ? s.legalActions?.initialSuitChoices || [] : [];
+  const activeOption =
+    turn && pendingSuitCard
+      ? s.legalActions?.playOptions?.find((m) => m.cardId === pendingSuitCard)
+      : null;
+  const suitList = initialChoices.length
+    ? initialChoices
+    : activeOption?.calledSuits || [];
+
+  if (suitList.length) {
+    const box = make("div", "", table, "suit-picker");
+    const head = make("div", "", box, "suit-picker-head");
+    make("strong", T("Wähle die nächste Farbe", "Choose the next suit"), head);
+    if (!initialChoices.length) {
+      const cancel = make(
+        "button",
+        T("Abbrechen", "Cancel"),
+        head,
+        "compact ghost-btn",
+      );
+      cancel.type = "button";
+      cancel.onclick = () => setPendingSuitCard(null);
+    }
     const row = make("div", "", box, "suit-picker-grid");
-    for (const suit of list) {
+    for (const suit of suitList) {
       const sb = make(
         "button",
         "",
@@ -245,12 +299,12 @@ function renderShedding(ctx) {
       sb.type = "button";
       sb.append(suitSvg(suit, "suit-choice-svg"));
       make("span", suitNames[suit] || suit, sb);
-      sb.onclick = () => onMove({ cardId, suit });
+      sb.onclick = () => {
+        const cardId = initialChoices.length ? undefined : pendingSuitCard;
+        setPendingSuitCard(null);
+        onMove({ cardId, suit });
+      };
     }
-  }
-
-  if (turn && s.legalActions?.initialSuitChoices?.length) {
-    openSuitPicker(s.legalActions.initialSuitChoices, undefined);
   }
 
   // Player hand
@@ -276,33 +330,38 @@ function renderShedding(ctx) {
   for (const c of s.hand) {
     const opt = s.legalActions?.playOptions?.find((m) => m.cardId === c.id);
     const playable = Boolean(turn && opt);
+    const isChosen = Boolean(pendingSuitCard && pendingSuitCard === c.id);
     const cb = make(
       "button",
       "",
       handGrid,
-      "hand-card-btn" + (playable ? " is-playable" : " is-dimmed"),
+      "hand-card-btn" +
+        (playable ? " is-playable" : turn ? " is-dimmed" : "") +
+        (isChosen ? " is-chosen" : ""),
     );
     cb.type = "button";
     cb.disabled = !playable;
-    buildPlayingCardContent(cb, c.rank, c.suit);
+    buildPlayingCardContent(cb, c.rank, c.suit, { wildRank: "8" });
     cb.setAttribute(
       "aria-label",
-      formatRank(c.rank) + " " + (suitNames[c.suit] || c.suit),
+      formatRank(c.rank) + " " + (suitNames[normalizeSuit(c.suit)] || c.suit),
     );
     if (playable) {
       cb.onclick = () => {
-        if (opt.calledSuits?.length) openSuitPicker(opt.calledSuits, c.id);
+        if (opt.calledSuits?.length) setPendingSuitCard(isChosen ? null : c.id);
         else onMove({ cardId: c.id });
       };
     }
   }
-  renderRulesHint("eights", container, T);
+  renderRulesHint("eights", container, ctx);
 }
 
 function renderPairs(ctx) {
   const { container, s, t, seat, turn, T, de, onMove } = ctx;
   const suitNames = de ? SUIT_NAMES.de : SUIT_NAMES.en;
   const table = make("div", "", container, "card-table");
+
+  renderOpponentsStrip(table, t, s, seat);
 
   // Draw from opponent fan when it's your turn
   if (turn && s.target >= 0 && s.handSizes?.[s.target] > 0) {
@@ -336,17 +395,29 @@ function renderPairs(ctx) {
     handSection,
     "hand-header",
   );
-  const handGrid = make("div", "", handSection, "card-hand");
-  for (const c of s.hand) {
-    const card = make("div", "", handGrid, "hand-card-static");
-    buildPlayingCardContent(card, c.rank, c.suit);
-    const sKey = normalizeSuit(c.suit);
-    card.setAttribute(
-      "aria-label",
-      sKey ? formatRank(c.rank) + " " + suitNames[sKey] : "Joker",
+  if (s.hand.length === 0 && s.winner === null) {
+    make(
+      "p",
+      T(
+        "Alle Paare abgelegt – du bist sicher!",
+        "All pairs cleared — you are safe!",
+      ),
+      handSection,
+      "safe-hand-note",
     );
+  } else {
+    const handGrid = make("div", "", handSection, "card-hand");
+    for (const c of s.hand) {
+      const card = make("div", "", handGrid, "hand-card-static");
+      buildPlayingCardContent(card, c.rank, c.suit);
+      const sKey = normalizeSuit(c.suit);
+      card.setAttribute(
+        "aria-label",
+        sKey ? formatRank(c.rank) + " " + suitNames[sKey] : "Joker",
+      );
+    }
   }
-  renderRulesHint("oldmaid", container, T);
+  renderRulesHint("oldmaid", container, ctx);
 }
 
 function renderConnect4(ctx) {
@@ -357,26 +428,22 @@ function renderConnect4(ctx) {
 
   const wrap = make("div", "", container, "c4-stage");
 
-  // Top drop indicator bar
-  const previewRow = make("div", "", wrap, "c4-preview-row");
-  previewRow.style.setProperty("--cols", String(cols));
+  // Top drop indicator bar (only shown when player can drop)
   const previewDots = [];
-  for (let col = 0; col < cols; col++) {
-    const slot = make("button", "", previewRow, "c4-drop-col");
-    slot.type = "button";
-    slot.disabled = !turn || !legalCols.has(col);
-    slot.setAttribute("aria-label", T("Spalte ", "Column ") + (col + 1));
-    const disc = make(
-      "span",
-      "",
-      slot,
-      "c4-preview-disc side-" + s.currentPlayer,
-    );
-    previewDots.push(slot);
-    if (!slot.disabled) {
-      slot.onclick = () => onMove({ col });
+  if (turn) {
+    const previewRow = make("div", "", wrap, "c4-preview-row");
+    previewRow.style.setProperty("--cols", String(cols));
+    for (let col = 0; col < cols; col++) {
+      const slot = make("button", "", previewRow, "c4-drop-col");
+      slot.type = "button";
+      slot.disabled = !legalCols.has(col);
+      slot.setAttribute("aria-label", T("Spalte ", "Column ") + (col + 1));
+      make("span", "", slot, "c4-preview-disc side-" + s.currentPlayer);
+      previewDots.push(slot);
+      if (!slot.disabled) {
+        slot.onclick = () => onMove({ col });
+      }
     }
-    void disc;
   }
 
   const frame = make("div", "", wrap, "c4-frame");
@@ -428,7 +495,7 @@ function renderConnect4(ctx) {
     }
   }
   make("div", "", wrap, "c4-base");
-  renderRulesHint("connect4", container, T);
+  renderRulesHint("connect4", container, ctx);
 }
 
 function renderChessLike(ctx) {
@@ -442,6 +509,8 @@ function renderChessLike(ctx) {
     turn,
     selected,
     setSelected,
+    pendingPromotion,
+    setPendingPromotion,
     flipped,
     toggleFlip,
     T,
@@ -454,9 +523,33 @@ function renderChessLike(ctx) {
   const isChess = gameId === "chess";
   const isXiangqi = gameId === "chinesechess";
   const isCheckers = gameId === "checkers";
-  const pieceNames = de ? PIECE_NAMES.de : PIECE_NAMES.en;
+  const pieceNames = isCheckers
+    ? de
+      ? CHECKERS_NAMES.de
+      : CHECKERS_NAMES.en
+    : isXiangqi
+      ? de
+        ? XIANGQI_NAMES.de
+        : XIANGQI_NAMES.en
+      : de
+        ? CHESS_NAMES.de
+        : CHESS_NAMES.en;
+
+  // Auto-select chainFrom piece during Checkers multi-jump
+  const activeSelected =
+    isCheckers && turn && s.chainFrom ? s.chainFrom : selected;
 
   const stage = make("div", "", container, "board-stage stage-" + gameId);
+
+  if (isCheckers && s.scores) {
+    renderScoreBar(
+      s.scores,
+      [shortName(t.players[0]), shortName(t.players[1])],
+      ["dot-checker-0", "dot-checker-1"],
+      "score-checkers",
+      stage,
+    );
+  }
 
   // Subtle status callouts (check, mandatory capture, flip control)
   const toolbar = make("div", "", stage, "board-toolbar");
@@ -489,7 +582,40 @@ function renderChessLike(ctx) {
     "compact ghost-btn",
   );
   flipBtn.type = "button";
+  flipBtn.setAttribute("aria-pressed", String(Boolean(flipped)));
   flipBtn.onclick = () => toggleFlip();
+
+  // Promotion picker ABOVE the board so it is immediately visible on mobile/widgets
+  if (isChess && turn && pendingPromotion?.choices?.length) {
+    const menu = make("div", "", stage, "promote-menu");
+    const pHead = make("div", "", menu, "promote-head");
+    make("strong", T("Umwandlung wählen", "Choose promotion"), pHead);
+    const cancel = make(
+      "button",
+      T("Abbrechen", "Cancel"),
+      pHead,
+      "compact ghost-btn",
+    );
+    cancel.type = "button";
+    cancel.onclick = () => setPendingPromotion(null);
+    const opts = make("div", "", menu, "promote-options");
+    for (const m of pendingPromotion.choices) {
+      const pType = String(m.promotion || "q").toUpperCase();
+      const pb = make("button", "", opts, "promote-btn");
+      pb.type = "button";
+      pb.append(chessPieceSvg(pType, seat, "promote-svg"));
+      make("span", pieceNames[pType] || pType, pb);
+      pb.onclick = () => {
+        const movePayload = {
+          ...pendingPromotion.to,
+          from: pendingPromotion.from,
+          promote: m.promotion,
+        };
+        setPendingPromotion(null);
+        onMove(movePayload);
+      };
+    }
+  }
 
   // Captured pieces bar for chess
   if (isChess && Array.isArray(s.captured)) {
@@ -509,7 +635,7 @@ function renderChessLike(ctx) {
     "board-frame frame-" + gameId + (isXiangqi ? " is-intersection" : ""),
   );
   if (isXiangqi) {
-    boardWrap.append(xiangqiBoardSvg());
+    boardWrap.append(xiangqiBoardSvg(flipped));
   }
 
   const grid = make(
@@ -528,7 +654,7 @@ function renderChessLike(ctx) {
     flipped ? cols - 1 - k : k,
   );
 
-  // Determine which pieces have any legal move when nothing is selected
+  // Only own pieces that actually have legal moves are selectable
   const movableFrom = new Set();
   if (turn && Array.isArray(s.legalMoves)) {
     for (const m of s.legalMoves) {
@@ -542,10 +668,10 @@ function renderChessLike(ctx) {
       const v = s.board[row][col];
       const side = v?.side;
       const choices = (s.legalMoves || []).filter(
-        (m) => samePos(m.from, selected) && samePos(m.to, pos),
+        (m) => samePos(m.from, activeSelected) && samePos(m.to, pos),
       );
       const legal = choices.length > 0;
-      const isSelected = samePos(pos, selected);
+      const isSelected = samePos(pos, activeSelected);
       const isLast =
         samePos(s.lastMove?.from, pos) || samePos(s.lastMove?.to, pos);
       const isKingInCheck =
@@ -569,7 +695,7 @@ function renderChessLike(ctx) {
           (canSelectOwn ? " can-pick" : ""),
       );
       cell.type = "button";
-      cell.disabled = !turn || (!legal && !(side === seat));
+      cell.disabled = !turn || (!legal && !canSelectOwn);
 
       // Edge coordinates for chess & checkers
       if (isChess || isCheckers) {
@@ -594,33 +720,26 @@ function renderChessLike(ctx) {
       }
 
       const coordLabel = String.fromCharCode(97 + col) + (rows - row);
+      const ownerName = v ? shortName(t.players[v.side]) : "";
       cell.setAttribute(
         "aria-label",
-        coordLabel + (v ? " " + (pieceNames[v.type] || v.type) : ""),
+        coordLabel +
+          (v ? " " + (pieceNames[v.type] || v.type) + " " + ownerName : ""),
       );
 
       cell.onclick = () => {
         if (!legal) {
-          setSelected(samePos(selected, pos) ? null : pos);
+          if (isCheckers && s.chainFrom) return;
+          setPendingPromotion(null);
+          setSelected(samePos(activeSelected, pos) ? null : pos);
           return;
         }
         if (choices.length > 1) {
-          stage.querySelectorAll(".promote-menu").forEach((n) => n.remove());
-          const menu = make("div", "", stage, "promote-menu");
-          make("strong", T("Umwandlung wählen", "Choose promotion"), menu);
-          const opts = make("div", "", menu, "promote-options");
-          for (const m of choices) {
-            const pType = String(m.promotion || "q").toUpperCase();
-            const pb = make("button", "", opts, "promote-btn");
-            pb.type = "button";
-            if (isChess) pb.append(chessPieceSvg(pType, seat, "promote-svg"));
-            make("span", pieceNames[pType] || pType, pb);
-            pb.onclick = () =>
-              onMove({ ...pos, from: selected, promote: m.promotion });
-          }
+          setPendingPromotion({ from: activeSelected, to: pos, choices });
           return;
         }
-        onMove({ ...pos, from: selected });
+        setPendingPromotion(null);
+        onMove({ ...pos, from: activeSelected });
       };
     }
   }
@@ -635,15 +754,7 @@ function renderChessLike(ctx) {
     }
   }
 
-  if (isCheckers && s.scores) {
-    renderScoreBar(
-      s.scores,
-      [shortName(t.players[0]), shortName(t.players[1])],
-      ["dot-checker-0", "dot-checker-1"],
-      stage,
-    );
-  }
-  renderRulesHint(gameId, container, T);
+  renderRulesHint(gameId, container, ctx);
 }
 
 function renderGridGame(ctx) {
@@ -656,11 +767,29 @@ function renderGridGame(ctx) {
 
   const stage = make("div", "", container, "board-stage stage-" + gameId);
 
+  if (isReversi && s.passedTurn && s.winner === null) {
+    make(
+      "div",
+      turn
+        ? T(
+            "Gegenseite hatte keinen Zug – du bist erneut dran.",
+            "Opponent had no legal move — your turn again.",
+          )
+        : T(
+            "Kein Zug möglich – Gegenseite ist erneut dran.",
+            "No legal move — opponent goes again.",
+          ),
+      stage,
+      "status-pill warn",
+    );
+  }
+
   if (isReversi && s.scores) {
     renderScoreBar(
       s.scores,
       [shortName(t.players[0]), shortName(t.players[1])],
       ["dot-reversi-0", "dot-reversi-1"],
+      "score-reversi",
       stage,
     );
   }
@@ -737,7 +866,7 @@ function renderGridGame(ctx) {
     }
   }
 
-  renderRulesHint(gameId, container, T);
+  renderRulesHint(gameId, container, ctx);
 }
 
 export function renderGameSurface(ctx) {

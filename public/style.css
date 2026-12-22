@@ -665,13 +665,13 @@ section.catalog button.game-card[hidden] {
   border-color: #7c8794;
 }
 .swatch-chess-1 {
-  background: #1d242e;
-  border-color: #a9b8c9;
+  background: radial-gradient(circle at 32% 28%, #576473, #171d26 70%);
+  border: 1.5px solid #c5d4e2;
 }
 .swatch-reversi-0,
 .dot-reversi-0 {
-  background: #181e26;
-  border-color: #a0b3c4;
+  background: radial-gradient(circle at 32% 28%, #576473, #141a22 70%);
+  border: 1.5px solid #c5d4e2;
 }
 .swatch-reversi-1,
 .dot-reversi-1 {
@@ -693,12 +693,12 @@ section.catalog button.game-card[hidden] {
   border-color: #f3d7b3;
 }
 .swatch-xq-1 {
-  background: #1a2430;
-  border-color: #d7c09e;
+  background: radial-gradient(circle at 32% 28%, #556170, #161e29 70%);
+  border: 1.5px solid #e2cba5;
 }
 .swatch-gomoku-0 {
-  background: #181d24;
-  border-color: #8f9ead;
+  background: radial-gradient(circle at 32% 28%, #576473, #141a22 70%);
+  border: 1.5px solid #c5d4e2;
 }
 .swatch-gomoku-1 {
   background: #f7f4ec;
@@ -709,18 +709,6 @@ section.catalog button.game-card[hidden] {
 }
 .swatch-ttt-1 {
   background: #5ce0b8;
-}
-.swatch-p0 {
-  background: #f4f7fb;
-}
-.swatch-p1 {
-  background: #f29d5e;
-}
-.swatch-p2 {
-  background: #79e2c3;
-}
-.swatch-p3 {
-  background: #7cb3f5;
 }
 
 /* Waiting Panel */
@@ -733,6 +721,10 @@ section.catalog button.game-card[hidden] {
   background: var(--surface);
   border: 1px solid var(--border);
   margin: 10px 0 16px;
+}
+
+.waiting-panel .btn-group {
+  justify-content: flex-start;
 }
 
 .waiting-status {
@@ -790,6 +782,10 @@ section.catalog button.game-card[hidden] {
   flex-wrap: wrap;
 }
 
+.stage-chinesechess .board-toolbar {
+  max-width: 490px;
+}
+
 .board-hints {
   display: flex;
   align-items: center;
@@ -841,7 +837,7 @@ section.catalog button.game-card[hidden] {
 /* Score Strip (Reversi, Checkers) */
 .score-strip {
   width: 100%;
-  max-width: 500px;
+  max-width: 520px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -862,9 +858,10 @@ section.catalog button.game-card[hidden] {
 }
 
 .score-track {
-  height: 7px;
+  height: 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--border);
   overflow: hidden;
 }
 
@@ -876,12 +873,29 @@ section.catalog button.game-card[hidden] {
   transition: width 220ms ease;
 }
 
+.score-reversi .score-track {
+  background: #ede6d8;
+}
+
+.score-reversi .score-track-fill {
+  background: #232d38;
+}
+
+.score-checkers .score-track {
+  background: #c8483e;
+}
+
+.score-checkers .score-track-fill {
+  background: #efe3cc;
+}
+
 /* Shared Board Frame */
 .board-frame {
+  --frame-pad: 10px;
   position: relative;
   width: min(100%, 520px);
   border-radius: 14px;
-  padding: 10px;
+  padding: var(--frame-pad);
   background: #17232e;
   border: 1px solid var(--border-strong);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
@@ -889,9 +903,9 @@ section.catalog button.game-card[hidden] {
 
 .board-underlay {
   position: absolute;
-  inset: 10px;
-  width: calc(100% - 20px);
-  height: calc(100% - 20px);
+  inset: var(--frame-pad);
+  width: calc(100% - var(--frame-pad) * 2);
+  height: calc(100% - var(--frame-pad) * 2);
   pointer-events: none;
   z-index: 0;
 }
@@ -1812,6 +1826,10 @@ section.catalog button.game-card[hidden] {
   border-color: var(--accent);
 }
 
+.hand-card-btn:disabled:not(.is-dimmed) {
+  opacity: 1;
+}
+
 .hand-card-btn.is-dimmed {
   opacity: 0.62;
   filter: saturate(0.75);
@@ -1873,6 +1891,179 @@ section.catalog button.game-card[hidden] {
   border-top: 1px solid var(--border);
 }
 
+/* Auth / Login Card */
+.auth-card {
+  max-width: 480px;
+  margin: 18px auto;
+  padding: 22px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-card p {
+  margin: 0;
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.88rem;
+  font-weight: 550;
+  color: var(--text-muted);
+}
+
+.auth-field input {
+  margin-bottom: 0;
+}
+
+.auth-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.auth-room {
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.auth-code {
+  align-self: flex-start;
+  font-size: 0.94rem;
+}
+
+/* Inline Confirmation Bar */
+.confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  margin: 0 0 12px;
+  border-radius: var(--radius-md);
+  background: rgba(232, 107, 102, 0.14);
+  border: 1px solid rgba(232, 107, 102, 0.45);
+  color: #ffd6d3;
+  font-size: 0.9rem;
+}
+
+.confirm-msg {
+  flex: 1 1 220px;
+}
+
+/* Visually hidden copy helper */
+.sr-copy {
+  position: fixed;
+  opacity: 0;
+  pointer-events: none;
+  left: -9999px;
+}
+
+/* Promotion & Suit Picker Headers */
+.promote-head,
+.suit-picker-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-wild-badge {
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #e9ba43;
+  color: #241902;
+}
+
+.playing-card.is-wild {
+  border-color: #d8a936;
+}
+
+.hand-card-btn.is-chosen {
+  transform: translateY(-8px);
+  box-shadow:
+    0 0 0 2.5px #f4c753,
+    0 10px 18px rgba(0, 0, 0, 0.45);
+}
+
+.active-suit-pill.suit-neutral {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.safe-hand-note {
+  margin: 4px 0;
+  text-align: center;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Consistent active table card wrapping & Connect 4 base fit */
+.table-card-lead {
+  flex: 1 1 200px;
+}
+
+.game-card small {
+  font-size: 0.8rem;
+}
+
+.c4-base {
+  width: min(100%, 490px);
+}
+
+.c4-drop-col {
+  aspect-ratio: 1.9;
+}
+
+@media (hover: none) {
+  .c4-preview-row {
+    display: none;
+  }
+}
+
+/* Compact Matrix widget-mode vertical density */
+body.widget-mode header {
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+}
+
+body.widget-mode .context-bar {
+  margin-bottom: 8px;
+}
+
+body.widget-mode .table-header {
+  margin-bottom: 8px;
+}
+
+body.widget-mode .seats-strip {
+  margin-bottom: 8px;
+  gap: 6px;
+}
+
+body.widget-mode .seat-chip {
+  padding: 4px 9px;
+  font-size: 0.82rem;
+}
+
+body.widget-mode .turn-banner {
+  padding: 7px 11px;
+  margin-bottom: 10px;
+  font-size: 0.9rem;
+}
+
 /* Mobile refinements */
 @media (max-width: 640px) {
   body {
@@ -1900,15 +2091,44 @@ section.catalog button.game-card[hidden] {
     grid-template-columns: 1fr;
   }
 
-  .board-frame,
+  .board-frame {
+    --frame-pad: 8px;
+    width: 100%;
+    padding: var(--frame-pad);
+  }
+
   .c4-frame,
+  .c4-base,
   .c4-preview-row {
     width: 100%;
+  }
+
+  .c4-frame {
     padding: 8px;
   }
 
   .c4-preview-row {
     padding: 0 8px 4px;
+  }
+
+  .board.game-chess .piece-svg,
+  .board.game-checkers .piece-svg {
+    width: 76%;
+    height: 76%;
+  }
+
+  .coord {
+    font-size: 9px;
+  }
+
+  .coord-rank {
+    top: 1px;
+    left: 2px;
+  }
+
+  .coord-file {
+    bottom: 1px;
+    right: 2px;
   }
 
   .activity-frame {
