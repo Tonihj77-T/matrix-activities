@@ -84,6 +84,16 @@ async function main() {
         preset: "private_chat",
         visibility: "private",
         creation_content: { "m.federate": !!peer },
+        ...(rtc && peer
+          ? {
+              power_level_content_override: {
+                events: {
+                  "org.matrix.msc3401.call.member": 0,
+                  "m.call.member": 0,
+                },
+              },
+            }
+          : {}),
       })
     ).room_id;
     if (!room) throw Error("No room ID");
