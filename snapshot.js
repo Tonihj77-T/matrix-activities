@@ -18,7 +18,7 @@ async function snapshot(source, target) {
     const db = new DatabaseSync(path);
     try {
       db.exec(
-        "PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON; DELETE FROM keys WHERE kind <> 'used';",
+        "PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON; DELETE FROM keys WHERE kind NOT IN ('used', 'notice');",
       );
       for (const table of ["keys", "sessions", "rooms"]) {
         const exists = db

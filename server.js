@@ -36,7 +36,20 @@ function isRtcMembershipLive(obj, originTs, now) {
     if (rel >= 1e12) return rel > now;
     return Number.isFinite(base) && base > 0 && base + rel > now;
   }
-  return true;
+  return false;
+}
+
+function extractRtcUser(ev) {
+  if (typeof ev.sender === "string" && ev.sender.startsWith("@")) {
+    return ev.sender;
+  }
+  if (typeof ev.state_key === "string") {
+    return (
+      ev.state_key.match(/^_?(@[^:]+:[^_]+)/)?.[1] ||
+      ev.state_key.replace(/^_/, "").split("_")[0]
+    );
+  }
+  return "";
 }
 
 function extractRtcParticipants(events, now = Date.now()) {
@@ -57,24 +70,15 @@ function extractRtcParticipants(events, now = Date.now()) {
           typeof m === "object" &&
           isRtcMembershipLive(m, ev.origin_server_ts, now),
       );
-      if (
-        hasLive &&
-        typeof ev.state_key === "string" &&
-        ev.state_key.startsWith("@")
-      ) {
-        participants.add(ev.state_key);
+      if (hasLive) {
+        const uid = extractRtcUser(ev);
+        if (uid.startsWith("@")) participants.add(uid);
       }
       continue;
     }
     if (c.application === "m.call" || c.focus_active || c.foci_preferred) {
       if (isRtcMembershipLive(c, ev.origin_server_ts, now)) {
-        const uid =
-          typeof ev.sender === "string" && ev.sender.startsWith("@")
-            ? ev.sender
-            : typeof ev.state_key === "string"
-              ? ev.state_key.match(/^_?(@[^:]+:[^_]+)/)?.[1] ||
-                ev.state_key.replace(/^_/, "").split("_")[0]
-              : "";
+        const uid = extractRtcUser(ev);
         if (uid.startsWith("@")) participants.add(uid);
       }
     }
@@ -170,6 +174,7 @@ function gateway(env, request = fetch, options = {}) {
     `PRAGMA journal_mode=WAL;
      PRAGMA busy_timeout=5000;
      CREATE TABLE IF NOT EXISTS keys(k TEXT PRIMARY KEY, kind TEXT, data TEXT, expiry INTEGER);
+     CREATE INDEX IF NOT EXISTS idx_keys_expiry ON keys(expiry);
      CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, room TEXT NOT NULL, data TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, expiry INTEGER NOT NULL);
      CREATE INDEX IF NOT EXISTS idx_sessions_room ON sessions(room, expiry);`,
   );
@@ -303,12 +308,44 @@ function gateway(env, request = fetch, options = {}) {
 
   function lookup(kind, key, consume = false) {
     if (typeof key !== "string") authFail(401);
-    const row = db
-      .prepare("SELECT data FROM keys WHERE k=? AND kind=? AND expiry>?")
-      .get(hash(key), kind, Date.now());
+    const row = consume
+      ? db
+          .prepare(
+            "DELETE FROM keys WHERE k=? AND kind=? AND expiry>? RETURNING data",
+          )
+          .get(hash(key), kind, Date.now())
+      : db
+          .prepare("SELECT data FROM keys WHERE k=? AND kind=? AND expiry>?")
+          .get(hash(key), kind, Date.now());
     if (!row) authFail(401);
-    if (consume) db.prepare("DELETE FROM keys WHERE k=?").run(hash(key));
     return JSON.parse(row.data);
+  }
+
+  const MAX_MATRIX_BYTES = 4 * 1024 * 1024;
+  async function readBoundedJson(res, maxBytes = MAX_MATRIX_BYTES) {
+    if (!res.body || typeof res.body.getReader !== "function") {
+      const text = await res.text();
+      check(Buffer.byteLength(text, "utf8") <= maxBytes, 502);
+      return JSON.parse(text);
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => null);
+          check(false, 502);
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   }
 
   async function get(url, bot = true) {
@@ -318,7 +355,7 @@ function gateway(env, request = fetch, options = {}) {
       signal: AbortSignal.timeout(6000),
     });
     check(res.ok, res.status === 403 ? 403 : 502);
-    return res.json();
+    return readBoundedJson(res);
   }
 
   const roomUrl = (r) =>
@@ -618,7 +655,20 @@ function gateway(env, request = fetch, options = {}) {
         429,
       );
       await requirePlainRoom(room);
-      const powers = await get(roomUrl(room) + "/state/m.room.power_levels");
+      let powers = {};
+      const powersRes = await request(
+        roomUrl(room) + "/state/m.room.power_levels",
+        {
+          headers: { Authorization: "Bearer " + BOT_TOKEN },
+          redirect: "error",
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+      if (powersRes.ok) {
+        powers = await readBoundedJson(powersRes);
+      } else if (powersRes.status !== 404) {
+        check(false, powersRes.status === 403 ? 403 : 502);
+      }
       const threshold =
         powers.events?.["m.room.message"] ?? powers.events_default ?? 0;
       check(
@@ -698,6 +748,12 @@ function gateway(env, request = fetch, options = {}) {
       const join = (await members(room)).get(user);
       if (!join) authFail(403);
       await requirePlainRoom(room);
+      const existingProofs = db
+        .prepare(
+          "SELECT count(*) AS n FROM keys WHERE kind='proof' AND expiry>? AND json_extract(data,'$.room')=? AND json_extract(data,'$.user')=?",
+        )
+        .get(Date.now(), room, user).n;
+      check(existingProofs < 5, 429);
       const command = "!activities " + secret().slice(0, 22);
       return {
         command,
@@ -1129,6 +1185,7 @@ function gateway(env, request = fetch, options = {}) {
   let inviteTimer = null;
   let syncSince = "";
   let pollingInvites = false;
+  const inviteBackoff = new Map();
   if (autoAcceptInvites) {
     const inviteFilter = encodeURIComponent(
       JSON.stringify({
@@ -1147,29 +1204,39 @@ function gateway(env, request = fetch, options = {}) {
       if (pollingInvites || stopped) return;
       pollingInvites = true;
       try {
+        const now = Date.now();
         const qs =
-          `?timeout=0&filter=${inviteFilter}` +
+          `?timeout=0&set_presence=offline&filter=${inviteFilter}` +
           (syncSince ? `&since=${encodeURIComponent(syncSince)}` : "");
         const data = await get(HOMESERVER + "/_matrix/client/v3/sync" + qs);
         const invites = data?.rooms?.invite || {};
-        let allHandled = true;
-        for (const roomId of Object.keys(invites)) {
+        for (const [roomId, roomData] of Object.entries(invites)) {
           if (!isRoomAllowed(roomId)) continue;
-          const inviteEvent = (
-            invites[roomId]?.invite_state?.events || []
-          ).find(
+          const prev = inviteBackoff.get(roomId);
+          if (prev && prev.retryAt > now) continue;
+          const inviteEvent = (roomData?.invite_state?.events || []).find(
             (e) =>
               e?.type === "m.room.member" &&
               e?.state_key === BOT_ID &&
               e?.content?.membership === "invite",
           );
-          const accept = isInviterAllowed(inviteEvent?.sender);
+          if (!inviteEvent?.sender) continue;
+          const accept = isInviterAllowed(inviteEvent.sender);
+          inviteBackoff.set(roomId, {
+            accept,
+            retryAt: 0,
+            attempts: prev?.attempts || 0,
+          });
+        }
+        // Retry queued invites individually so one failing room never blocks syncSince.
+        for (const [roomId, entry] of inviteBackoff) {
+          if (entry.retryAt > now) continue;
           try {
             const res = await request(
               HOMESERVER +
                 "/_matrix/client/v3/rooms/" +
                 encodeURIComponent(roomId) +
-                (accept ? "/join" : "/leave"),
+                (entry.accept ? "/join" : "/leave"),
               {
                 method: "POST",
                 headers: {
@@ -1181,15 +1248,47 @@ function gateway(env, request = fetch, options = {}) {
                 signal: AbortSignal.timeout(5000),
               },
             );
-            if (res.ok && accept) await setupWidget(roomId);
-            const permanentClientErr =
-              res.status >= 400 && res.status < 500 && res.status !== 429;
-            if (!res.ok && !permanentClientErr) allHandled = false;
+            if (res.ok) {
+              if (entry.accept) {
+                await setupWidget(roomId);
+                inviteBackoff.delete(roomId);
+              } else {
+                // Keep cooldown after declining to avoid repeated leave loops.
+                inviteBackoff.set(roomId, {
+                  accept: false,
+                  retryAt: Date.now() + 300000,
+                  attempts: 1,
+                });
+              }
+            } else if (
+              res.status >= 400 &&
+              res.status < 500 &&
+              res.status !== 429
+            ) {
+              inviteBackoff.delete(roomId);
+            } else {
+              const attempts = entry.attempts + 1;
+              const waitMs = Math.min(300000, 15000 * 2 ** (attempts - 1));
+              inviteBackoff.set(roomId, {
+                ...entry,
+                attempts,
+                retryAt: Date.now() + waitMs,
+              });
+            }
           } catch {
-            allHandled = false;
+            const attempts = entry.attempts + 1;
+            const waitMs = Math.min(300000, 15000 * 2 ** (attempts - 1));
+            inviteBackoff.set(roomId, {
+              ...entry,
+              attempts,
+              retryAt: Date.now() + waitMs,
+            });
+          }
+          if (inviteBackoff.size > MAX_CACHE) {
+            inviteBackoff.delete(inviteBackoff.keys().next().value);
           }
         }
-        if (allHandled && data?.next_batch) syncSince = data.next_batch;
+        if (data?.next_batch) syncSince = data.next_batch;
       } catch {
         // Ignore transient sync errors; retry on next tick.
       } finally {
@@ -1250,12 +1349,63 @@ function gateway(env, request = fetch, options = {}) {
   }, options.seatIntervalMs ?? 10000);
   accessTimer.unref();
   const MAX_LIMIT_KEYS = 8192;
+  const WINDOW_MS = 60000;
   const limits = new Map();
+  function hitLimit(bucket, max) {
+    const now = Date.now();
+    let entry = limits.get(bucket);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + WINDOW_MS };
+    } else {
+      limits.delete(bucket);
+    }
+    entry.count++;
+    if (limits.size >= MAX_LIMIT_KEYS) {
+      for (const [k, v] of limits) {
+        if (v.resetAt <= now) limits.delete(k);
+        if (limits.size < MAX_LIMIT_KEYS) break;
+      }
+      if (limits.size >= MAX_LIMIT_KEYS) {
+        limits.delete(limits.keys().next().value);
+      }
+    }
+    limits.set(bucket, entry);
+    return entry.count <= max;
+  }
   const timer = setInterval(() => {
-    limits.clear();
+    const now = Date.now();
+    for (const [k, v] of limits) {
+      if (v.resetAt <= now) limits.delete(k);
+    }
     sweep();
   }, 60000);
   timer.unref();
+
+  const staticAssets = new Map([
+    [
+      "/",
+      {
+        mime: "text/html",
+        body: readFileSync(__dirname + "/public/index.html"),
+      },
+    ],
+    [
+      "/app.js",
+      {
+        mime: "text/javascript",
+        body: readFileSync(__dirname + "/public/app.js"),
+      },
+    ],
+    [
+      "/style.css",
+      {
+        mime: "text/css",
+        body: readFileSync(__dirname + "/public/style.css"),
+      },
+    ],
+  ]);
+
+  const frameAncestors = origins.length ? origins.join(" ") : "'none'";
 
   const server = createServer({ requestTimeout: 10000 }, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -1267,25 +1417,17 @@ function gateway(env, request = fetch, options = {}) {
       "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src " +
         frameSrcList.join(" ") +
         "; frame-ancestors " +
-        FRAMES,
+        frameAncestors,
     );
     try {
       const route = req.url.split("?")[0];
       const path = route === "/widget" || route === "/call" ? "/" : route;
       if (req.method === "GET") {
         if (path === "/health") return res.end("ok");
-        const mime = new Map([
-          ["/", "text/html"],
-          ["/app.js", "text/javascript"],
-          ["/style.css", "text/css"],
-        ]).get(path);
-        check(mime, 404);
-        res.setHeader("Content-Type", mime + "; charset=utf-8");
-        return res.end(
-          readFileSync(
-            __dirname + "/public" + (path === "/" ? "/index.html" : path),
-          ),
-        );
+        const asset = staticAssets.get(path);
+        check(asset, 404);
+        res.setHeader("Content-Type", asset.mime + "; charset=utf-8");
+        return res.end(asset.body);
       }
       const contentType = req.headers["content-type"] || "";
       check(
@@ -1301,13 +1443,12 @@ function gateway(env, request = fetch, options = {}) {
         action,
       );
       const ip = clientIp(req);
-      const bucket = (auth ? "auth:" : "api:") + ip;
-      const count = (limits.get(bucket) || 0) + 1;
-      if (limits.has(bucket)) limits.delete(bucket);
-      else if (limits.size >= MAX_LIMIT_KEYS)
-        limits.delete(limits.keys().next().value);
-      limits.set(bucket, count);
-      check(count <= (auth ? 60 : 3000), 429);
+      check(hitLimit((auth ? "auth:" : "api:") + ip, auth ? 60 : 3000), 429);
+      if (action === "challenge") {
+        check(hitLimit("challenge:" + ip, 15), 429);
+      } else if (action === "launch") {
+        check(hitLimit("launch:" + ip, 120), 429);
+      }
       let raw = "";
       let bytes = 0;
       req.setEncoding("utf8");
@@ -1350,6 +1491,14 @@ function gateway(env, request = fetch, options = {}) {
     for (const p of providers.flatMap((p) => p.slots ?? [p]))
       if (p.listener) {
         check(p.frameOrigins().every((origin) => origin !== ORIGIN));
+        p.listener.on("error", (err) => {
+          console.error(
+            `Access listener failed on port ${p.port}: ${err.message}`,
+          );
+          server.close(() => {
+            process.exitCode = 1;
+          });
+        });
         p.listener.listen(
           options.accessEphemeral ? 0 : p.port,
           options.accessEphemeral ? "127.0.0.1" : "0.0.0.0",
@@ -1373,4 +1522,12 @@ function gateway(env, request = fetch, options = {}) {
   return server;
 }
 module.exports = gateway;
-if (require.main === module) gateway(process.env).listen(3000);
+if (require.main === module) {
+  const server = gateway(process.env).listen(3000);
+  const stop = () => {
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+}

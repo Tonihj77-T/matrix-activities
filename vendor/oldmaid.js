@@ -203,7 +203,7 @@ exports.handleMove = function (data, state, playerIndex) {
   state.lastDraw = { from: drawFrom, to: playerIndex, card: drawnCard };
 
   // Log: who drew from whom
-  var suitSymbols = { s: '♠', h: '♥', c: '♣', d: '♦' };
+  var suitSymbols = { s: '♠\uFE0E', h: '♥\uFE0E', c: '♣\uFE0E', d: '♦\uFE0E' };
   var dispCard = drawnCard.rank + (drawnCard.suit ? suitSymbols[drawnCard.suit] : '');
   state.messages.push({
     text: pick(state, 'P' + (playerIndex + 1) + ' 从 P' + (drawFrom + 1) + ' 抽到了一张牌', 'P' + (playerIndex + 1) + ' drew a card from P' + (drawFrom + 1)),

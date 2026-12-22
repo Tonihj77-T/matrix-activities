@@ -299,16 +299,16 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       step = "move-" + n;
       const p = n % 2 ? two : one;
       await p.getByText("Du bist dran").waitFor();
+      if (n === (real ? 3 : 2)) {
+        step = "reload-mid-turn-" + n;
+        await p.reload();
+        await p.getByText("Du bist dran").waitFor();
+        await call?.check("mid-turn reload");
+      }
       await p
         .locator(".c4-grid button.c4-cell")
         .nth(n % 2)
         .click();
-      if (n === (real ? 3 : 2)) {
-        step = "reload-after-" + n;
-        await p.getByText(/Am Zug/).waitFor();
-        await p.reload();
-        await call?.check("mid-game reload");
-      }
     }
     step = "verify-winner";
     const winnerShort = a.user_id.slice(1, a.user_id.indexOf(":"));

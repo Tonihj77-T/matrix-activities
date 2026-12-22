@@ -64,13 +64,17 @@ module.exports = function protect(provider, config) {
   }
   function authorized(req) {
     expire();
-    const value = req.headers.cookie
-      ?.split(/;\s*/)
-      .find((x) => x.startsWith(cookie + "="))
-      ?.slice(cookie.length + 1);
-    if (!value) return;
-    return [...seats.values()].find((s) => safeEqual(s.key, value));
+    const values =
+      req.headers.cookie
+        ?.split(/;\s*/)
+        .filter((x) => x.startsWith(cookie + "="))
+        .map((x) => x.slice(cookie.length + 1)) || [];
+    if (!values.length) return;
+    return [...seats.values()].find((s) =>
+      values.some((value) => safeEqual(s.key, value)),
+    );
   }
+  const deniedHtml = `<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Matrix Activities</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.5 system-ui,-apple-system,sans-serif;background:#101418;color:#edf2f7;padding:24px}main{max-width:420px;background:#182028;border:1px solid #2b3847;border-radius:14px;padding:22px}h1{margin:0 0 8px;font-size:18px}p{margin:0;color:#b8c7d9}</style><main><h1>Sitzung nicht verfügbar</h1><p>Der Spielzugang ist abgelaufen oder der Browser blockiert Cookies im eingebetteten Rahmen. Öffne das Spiel über „In neuem Tab öffnen“ direkt im Browser.</p></main></html>`;
   function proxy(req, res, head, seat) {
     const upgrade = head !== undefined;
     const headers = {
@@ -93,7 +97,12 @@ module.exports = function protect(provider, config) {
     ]) {
       if (req.headers[k] !== undefined) headers[k] = req.headers[k];
     }
-    const entry = req.method === "GET" && req.url === seat.path.split("#")[0];
+    const reqPath = req.url.split("?")[0];
+    const seatBase = seat.path.split("#")[0].split("?")[0];
+    const normReq = reqPath.length > 1 ? reqPath.replace(/\/+$/, "") : reqPath;
+    const normSeat =
+      seatBase.length > 1 ? seatBase.replace(/\/+$/, "") : seatBase;
+    const entry = req.method === "GET" && normReq === normSeat;
     if (entry) headers["accept-encoding"] = "identity";
     const cookies = seat.gameCookies
       ? [...seat.gameCookies]
@@ -110,7 +119,7 @@ module.exports = function protect(provider, config) {
       path: req.url,
       headers,
     });
-    if (!upgrade) out.setTimeout(65000, () => out.destroy());
+    out.setTimeout(upgrade ? 10000 : 65000, () => out.destroy());
     seat.connections.add(out);
     res.once("close", () => {
       seat.connections.delete(out);
@@ -146,6 +155,8 @@ module.exports = function protect(provider, config) {
         "cache-control": "private, no-store",
         "referrer-policy": "no-referrer",
         "x-content-type-options": "nosniff",
+        "permissions-policy": "camera=(), microphone=(), display-capture=()",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
         "content-security-policy": csp,
       };
       delete h.connection;
@@ -178,7 +189,7 @@ module.exports = function protect(provider, config) {
         delete h["content-length"];
         delete h["etag"];
         res.writeHead(200, h);
-        // Keep standards mode and insert before upstream scripts run.
+        // Keep standards mode (including optional UTF-8 BOM) and insert before upstream scripts run.
         const first = [];
         let size = 0;
         function prefix(chunk) {
@@ -194,8 +205,9 @@ module.exports = function protect(provider, config) {
           if (res.destroyed) return;
           const body = Buffer.concat(first);
           const preamble =
-            body.toString("latin1", 0, 256).match(/^\s*<!DOCTYPE html>/i)?.[0]
-              .length ?? 0;
+            body
+              .toString("latin1", 0, 256)
+              .match(/^(?:\xEF\xBB\xBF)?\s*<!DOCTYPE html>/i)?.[0].length ?? 0;
           res.write(body.subarray(0, preamble));
           res.write('<script src="/_seat/storage.js"></script>');
           res.write(body.subarray(preamble));
@@ -209,6 +221,7 @@ module.exports = function protect(provider, config) {
       incoming.pipe(res);
     });
     out.on("upgrade", (response, peer, initial) => {
+      out.setTimeout(0);
       if (!upgrade || res.destroyed || authorized(req) !== seat) {
         peer.destroy();
         res.destroy();
@@ -240,19 +253,36 @@ module.exports = function protect(provider, config) {
   const listener = http.createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader(
+      "Permissions-Policy",
+      "camera=(), microphone=(), display-capture=()",
+    );
+    res.setHeader(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains",
+    );
     res.setHeader("Content-Security-Policy", frameCsp);
     if (req.url === "/_seat/" && req.method === "GET") {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       return res.end(claimPage);
     }
-    const deny = () => res.writeHead(403).end();
+    const deny = () => {
+      if (
+        req.method === "GET" &&
+        /\btext\/html\b/i.test(req.headers.accept || "")
+      ) {
+        res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
+        return res.end(deniedHtml);
+      }
+      return res.writeHead(403).end();
+    };
     if (req.headers.origin && req.headers.origin !== publicOrigin)
       return deny();
     if (req.url === "/_seat/storage.js" && req.method === "GET") {
       res.setHeader("Content-Type", "text/javascript");
       return res.end(storageScript);
     }
-    if (req.url.startsWith("/_seat/")) {
+    if (req.url === "/_seat/") {
       expire();
       if (req.method !== "POST" || req.headers.origin !== publicOrigin)
         return deny();
@@ -276,6 +306,7 @@ module.exports = function protect(provider, config) {
       res.setHeader("Content-Type", "application/json");
       return res.end(JSON.stringify({ path: seat.path }));
     }
+    if (req.url.startsWith("/_seat/")) return deny();
     const seat = authorized(req);
     if (!seat || !/^\/(?!\/)/.test(req.url)) return deny();
     proxy(req, res, undefined, seat);
