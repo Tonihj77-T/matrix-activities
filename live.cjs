@@ -18,15 +18,21 @@ async function main() {
   if (peer && !/^@[^:]+:matrix\.org$/.test(peer))
     throw Error("Expected a matrix.org test user");
   const lines = input[Symbol.asyncIterator]();
-  const password = (await lines.next()).value;
-  const peerToken = peer ? (await lines.next()).value : null;
+  const password =
+    process.env.MATRIX_TEST_PASSWORD || (await lines.next()).value;
+  const peerToken = peer
+    ? process.env.MATRIX_TEST_PEER_TOKEN || (await lines.next()).value
+    : null;
   if (!password || (peer && !peerToken))
     throw Error("Missing test credentials");
   input.close();
-  let token, server, room;
-  async function request(label, url, body, headers = {}) {
+  delete process.env.MATRIX_TEST_PASSWORD;
+  delete process.env.MATRIX_TEST_PEER_TOKEN;
+  let token, server, room, media, peerDevice;
+  const departed = [];
+  async function request(label, url, body, headers = {}, method) {
     const response = await fetch(url, {
-      method: body ? "POST" : "GET",
+      method: method || (body ? "POST" : "GET"),
       headers: { "Content-Type": "application/json", ...headers },
       redirect: "error",
       signal: AbortSignal.timeout(15000),
@@ -60,11 +66,11 @@ async function main() {
     );
   let invited = false;
   try {
-    if (
-      peer &&
-      (await remote("Peer identity", "account/whoami")).user_id !== peer
-    )
-      throw Error("Wrong matrix.org user");
+    if (peer) {
+      const identity = await remote("Peer identity", "account/whoami");
+      if (identity.user_id !== peer) throw Error("Wrong matrix.org user");
+      peerDevice = identity.device_id;
+    }
     const login = await mx("Login", "login", {
       type: "m.login.password",
       identifier: { type: "m.id.user", user },
@@ -181,8 +187,98 @@ async function main() {
       t = (await api("create", { game: "connect4" })).table;
       t = await advance(guest, "join", t);
       t = await advance(host, "start", t);
-      for (let n = 0; n < 7; n++)
+      if (rtc) {
+        const clients = [
+          [user, login.device_id, base, token],
+          [peer, peerDevice, "https://matrix-client.matrix.org", peerToken],
+        ];
+        const grants = [];
+        for (const [id, device, hs, access] of clients) {
+          if (!device) throw Error("Missing Matrix device");
+          const headers = { Authorization: "Bearer " + access };
+          const root = hs + "/_matrix/client/v3/";
+          const proof = await request(
+            "RTC proof",
+            root + "user/" + encodeURIComponent(id) + "/openid/request_token",
+            {},
+            headers,
+          );
+          grants.push(
+            await request("RTC grant", rtc + "/sfu/get", {
+              room,
+              openid_token: proof,
+              device_id: device,
+            }),
+          );
+          const state =
+            root +
+            "rooms/" +
+            encodeURIComponent(room) +
+            "/state/org.matrix.msc3401.call.member/" +
+            encodeURIComponent("_" + id + "_" + device + "_m.call");
+          const focus = {
+            type: "livekit",
+            livekit_service_url: rtc,
+            livekit_alias: room,
+          };
+          await request(
+            "Publish call membership",
+            state,
+            {
+              application: "m.call",
+              call_id: "",
+              scope: "m.room",
+              device_id: device,
+              expires: 300000,
+              focus_active: {
+                type: "livekit",
+                focus_selection: "oldest_membership",
+              },
+              foci_preferred: [focus],
+            },
+            headers,
+            "PUT",
+          );
+          departed.push(() =>
+            request("Clear call membership", state, {}, headers, "PUT"),
+          );
+        }
+        let visible = false;
+        for (let i = 0; i < 8; i++) {
+          const { rtc: state } = await api("status", { id: t.id });
+          if ([user, peer].every((id) => state?.participants.includes(id))) {
+            visible = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        if (!visible) throw Error("Federated call memberships not visible");
+        console.log("Both federated memberships visible");
+        const startMedia = require("./federated-rtc.cjs");
+        const params = {
+          grants,
+          room,
+          identities: clients.map(([id, d]) => id + ":" + d),
+        };
+        try {
+          media = await startMedia(params);
+        } catch (e) {
+          if (!process.env.QA_LIVEKIT_SECRET) throw e;
+          process.exitCode = 1;
+          console.log(
+            "External media unavailable. Testing loopback SFU separately.",
+          );
+          media = await startMedia({
+            ...params,
+            loopbackSecret: process.env.QA_LIVEKIT_SECRET,
+          });
+        }
+      }
+      for (let n = 0; n < 7; n++) {
         t = await advance(n % 2 ? guest : host, "move", t, { col: n % 2 });
+        if (n === 3) await media?.check("Mid-game");
+      }
+      await media?.check("Game finished");
       session = guest;
       if (
         t.state.winner !== 0 ||
@@ -194,7 +290,7 @@ async function main() {
       await advance(host, "close", t);
     } else await api("close", { id: table.id, revision: table.revision });
     await api("logout", {});
-    if (rtc) {
+    if (rtc && !peer) {
       const proof = await openid();
       const grant = await request("RTC grant", rtc + "/sfu/get", {
         room,
@@ -206,6 +302,11 @@ async function main() {
       console.log("LiveKit token and WSS endpoint present");
     }
   } finally {
+    await media?.close().catch(() => {});
+    for (const clear of departed)
+      await clear().catch(() => {
+        process.exitCode = 1;
+      });
     server?.close();
     if (invited)
       for (const action of ["leave", "forget"])

@@ -39,3 +39,9 @@ Die kumulierte Audioenergie stieg an jedem Messpunkt auf beiden Seiten. Die Prü
 ## Zusätzliche Prüfung im Zielnetz
 
 In einem privaten Test­raum mit zwei voneinander getrennten Geräten den RTC-Anruf starten. Beide Teilnehmer prüfen jeweils das empfangene Bild und die empfangene Stimme der Gegenseite. Währenddessen einen Tisch öffnen, beiden Sitzen mehrere Züge ermöglichen, das Widget neu öffnen und die Partie beenden. Nach jedem Wechsel erneut beide Medienrichtungen prüfen. Bei Problemen die getesteten Versionen, RTC-Betriebsart, betroffene Richtung, Zeitpunkt und den letzten erfolgreichen Schritt festhalten. Keine Tokens, Raum-IDs, privaten Hände oder Medienaufzeichnungen ins Repository übernehmen.
+
+## Föderierter Test mit laufendem Spiel
+
+`node live.cjs` unterstützt zwei dedizierte Testkonten. `MATRIX_TEST_USER`, `MATRIX_TEST_HS`, `MATRIX_TEST_ISSUER` und `MATRIX_TEST_RTC` beziehen sich auf das erste Konto und dessen Server. `MATRIX_TEST_PEER` ist die vollständige Matrix-ID des zweiten Kontos bei matrix.org. Das Passwort und der zweite Zugangstoken kommen aus `MATRIX_TEST_PASSWORD` und `MATRIX_TEST_PEER_TOKEN` oder über zwei Zeilen Standardeingabe. Keine Zugangsdaten ins Repository oder in die Shell-Historie schreiben.
+
+Der Test legt einen privaten Raum an, lädt das zweite Konto ein und prüft beide OpenID-Anmeldungen. Mit RTC-Dienst fordert er für beide Geräte LiveKit-Zugänge an, setzt kurzlebige MatrixRTC-Mitgliedschaften und prüft die Sichtbarkeit im Gateway. Zwei Chromium-Profile mit synthetischen Medien müssen jeweils mehr dekodierte Videoframes und empfangene Audiosamples beim Verbindungsaufbau, nach vier Spielzügen und am Spielende melden. Die Spielzüge erfolgen über die API. Dieser Test prüft keine Sable-Oberfläche. Ein optionaler Diagnoselauf über einen lokalen LiveKit-Dienst mit `QA_LIVEKIT_SECRET` lässt einen fehlgeschlagenen externen Test weiterhin fehlschlagen.
