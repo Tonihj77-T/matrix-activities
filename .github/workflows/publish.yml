@@ -20,14 +20,30 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch --depth=1 origin "${GITHUB_SHA}"
           git checkout --detach FETCH_HEAD
-      - name: Log in to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Build and push
-        run: |
-          owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
-          base="ghcr.io/${owner}/matrix-activities"
-          docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" -t "${base}:latest" -t "${base}:${GITHUB_SHA::12}" .
-          docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" -f Dockerfile.gamenest -t "${base}-gamenest:latest" -t "${base}-gamenest:${GITHUB_SHA::12}" .
-          for tag in "${base}:latest" "${base}:${GITHUB_SHA::12}" "${base}-gamenest:latest" "${base}-gamenest:${GITHUB_SHA::12}"; do
-            docker push "$tag"
-          done
+          echo "OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "SHORT=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          provenance: false
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          tags: |
+            ghcr.io/${{ env.OWNER }}/matrix-activities:latest
+            ghcr.io/${{ env.OWNER }}/matrix-activities:${{ env.SHORT }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.gamenest
+          push: true
+          provenance: false
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          tags: |
+            ghcr.io/${{ env.OWNER }}/matrix-activities-gamenest:latest
+            ghcr.io/${{ env.OWNER }}/matrix-activities-gamenest:${{ env.SHORT }}
