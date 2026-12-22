@@ -893,13 +893,33 @@ function gateway(env, request = fetch, options = {}) {
       }
       const len = Number(res.headers?.get?.("content-length") || 0);
       if (len > MAX_STATE_BYTES) {
+        await res.body?.cancel?.().catch(() => null);
         setBounded(rtcCache, room, { time: Date.now(), data: empty });
         return empty;
       }
-      const text = await res.text();
-      if (text.length > MAX_STATE_BYTES) {
-        setBounded(rtcCache, room, { time: Date.now(), data: empty });
-        return empty;
+      let text;
+      if (typeof res.body?.getReader === "function") {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > MAX_STATE_BYTES) {
+            await reader.cancel().catch(() => null);
+            setBounded(rtcCache, room, { time: Date.now(), data: empty });
+            return empty;
+          }
+          chunks.push(value);
+        }
+        text = Buffer.concat(chunks, total).toString("utf8");
+      } else {
+        text = await res.text();
+        if (text.length > MAX_STATE_BYTES) {
+          setBounded(rtcCache, room, { time: Date.now(), data: empty });
+          return empty;
+        }
       }
       const events = JSON.parse(text);
       const participants = extractRtcParticipants(events);
