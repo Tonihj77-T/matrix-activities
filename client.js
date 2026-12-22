@@ -1,4 +1,6 @@
 import { WidgetApi } from "matrix-widget-api";
+import { gameIconSvg } from "./ui-art";
+import { renderGameSurface, shortName } from "./ui-games";
 
 const $ = (s) => document.querySelector(s),
   root = $("main"),
@@ -66,6 +68,7 @@ let token = sessions.getItem(store),
   inLobby = false,
   categoryFilter = "all",
   catalogSearch = "",
+  flipOverrides = new Map(),
   mountedExternal = { tableId: null, url: null, embeddable: false },
   pendingExternalTableId = null,
   externalReqId = 0,
@@ -517,27 +520,77 @@ function categoryLabel(cat) {
   );
 }
 
+function seatSwatchClass(gameId, seatIdx) {
+  if (gameId === "connect4") return "swatch-c4-" + (seatIdx % 2);
+  if (gameId === "chess") return "swatch-chess-" + (seatIdx % 2);
+  if (gameId === "reversi") return "swatch-reversi-" + (seatIdx % 2);
+  if (gameId === "checkers") return "swatch-checker-" + (seatIdx % 2);
+  if (gameId === "chinesechess") return "swatch-xq-" + (seatIdx % 2);
+  if (gameId === "gomoku") return "swatch-gomoku-" + (seatIdx % 2);
+  if (gameId === "tictactoe") return "swatch-ttt-" + (seatIdx % 2);
+  return "swatch-p" + (seatIdx % 4);
+}
+
 function draw() {
   root.replaceChildren();
   const { user, room, catalog, tables = [], table: t, rtc } = current;
   const rtcUsers = new Set(rtc?.participants || []);
-  el("small", user + " · " + room);
+
+  // Compact session context strip
+  const ctxBar = el("div", "", root, "context-bar");
+  const ctxIds = el("div", "", ctxBar, "context-ids");
+  const userTag = el("span", shortName(user), ctxIds, "ctx-pill ctx-user");
+  userTag.title = user;
+  const roomTag = el("span", room, ctxIds, "ctx-pill ctx-room");
+  roomTag.title = room;
+  const ctxActions = el("div", "", ctxBar, "context-actions");
+  if (widget) {
+    btn(
+      T("Im Browser fortsetzen", "Continue in browser"),
+      async () => {
+        const { code } = await api("handoff");
+        ctxActions.querySelectorAll(".handoff-link").forEach((n) => n.remove());
+        const a = el(
+          "a",
+          T("Jetzt öffnen (60 s)", "Open now (60 s)"),
+          ctxActions,
+          "compact primary handoff-link",
+        );
+        a.href = "/#" + code;
+        a.target = "_blank";
+        a.rel = "noopener";
+      },
+      ctxActions,
+      "compact ghost-btn",
+    );
+  }
+  btn(
+    T("Abmelden", "Sign out"),
+    async () => {
+      await api("logout");
+      reset();
+    },
+    ctxActions,
+    "compact ghost-btn",
+  );
 
   if (rtc?.active) {
     const bar = el("div", "", root, "rtc-bar");
+    const rtcLeft = el("div", "", bar, "rtc-head");
+    el("span", "", rtcLeft, "live-dot");
     el(
       "strong",
       T("MatrixRTC-Call aktiv", "MatrixRTC call active") +
         " (" +
         rtc.callCount +
         ")",
-      bar,
+      rtcLeft,
     );
     const names = el("span", "", bar, "rtc-names");
     for (const p of rtc.participants.slice(0, 8)) {
       el(
         "span",
-        p === user ? T("du", "you") : p.split(":")[0].slice(1),
+        p === user ? T("du", "you") : shortName(p),
         names,
         "badge live",
       );
@@ -551,17 +604,29 @@ function draw() {
 
   if (!t || inLobby || !meta) {
     clearExternalStage();
-    el("h1", T("Spiel auswählen", "Pick a game"));
+    const hero = el("div", "", root, "lobby-hero");
+    el("h1", T("Spiel auswählen", "Pick a game"), hero);
+    el(
+      "p",
+      T(
+        "Starte einen Tisch im Raum oder tritt einer laufenden Partie bei.",
+        "Start a table in this room or join an active match.",
+      ),
+      hero,
+      "hero-sub",
+    );
 
     if (tables.length > 0) {
+      const sec = el("section", "", root, "lobby-section");
       el(
         "h2",
         T("Aktive Tische im Raum", "Active tables in this room") +
           " (" +
           tables.length +
           ")",
+        sec,
       );
-      const list = el("div", "", root, "tables-list");
+      const list = el("div", "", sec, "tables-list");
       for (const item of tables) {
         const itemMeta = catalog.find((g) => g.id === item.game);
         const card = el(
@@ -570,11 +635,15 @@ function draw() {
           list,
           "table-card" + (item.joined ? " joined" : ""),
         );
-        const info = el("div", "", card);
-        const titleEl = el(
+        const lead = el("div", "", card, "table-card-lead");
+        const iconWrap = el("span", "", lead, "game-icon-box");
+        iconWrap.append(gameIconSvg(item.game, itemMeta?.category || "board"));
+        const info = el("div", "", lead, "table-card-info");
+        const titleRow = el("div", "", info, "table-card-title");
+        el(
           "strong",
           itemMeta ? T(itemMeta.title.de, itemMeta.title.en) : item.game,
-          info,
+          titleRow,
         );
         el(
           "span",
@@ -583,18 +652,20 @@ function draw() {
             : item.started
               ? T("Läuft", "Live")
               : T("Offen", "Open"),
-          titleEl,
+          titleRow,
           "badge" + (item.started && !item.finished ? " live" : ""),
         );
-        el(
+        const hostShort = shortName(item.host);
+        const sub = el(
           "small",
           item.activePlayers.length +
             (itemMeta ? " / " + itemMeta.max : "") +
             T(" aktiv", " active") +
             " · Host: " +
-            item.host,
+            hostShort,
           info,
         );
+        sub.title = item.host;
         const actions = el("div", "", card, "btn-group");
         btn(
           item.joined ? T("Öffnen", "Open") : T("Ansehen", "View"),
@@ -622,10 +693,12 @@ function draw() {
       }
     }
 
-    el("h2", T("Neues Spiel starten", "Start a new activity"));
+    const catSec = el("section", "", root, "lobby-section");
+    const catHead = el("div", "", catSec, "catalog-head");
+    el("h2", T("Neues Spiel starten", "Start a new activity"), catHead);
     const cats = ["all", ...new Set(catalog.map((g) => g.category))];
     if (cats.length > 2) {
-      const bar = el("div", "", root, "filters");
+      const bar = el("div", "", catHead, "filters");
       for (const c of cats) {
         const fb = el(
           "button",
@@ -642,7 +715,7 @@ function draw() {
       }
     }
 
-    const search = el("input");
+    const search = el("input", "", catSec, "catalog-search");
     search.type = "search";
     search.placeholder = T(
       "Spiel oder Anbieter suchen",
@@ -650,32 +723,44 @@ function draw() {
     );
     search.setAttribute("aria-label", search.placeholder);
     search.value = catalogSearch;
-    const grid = el("section", "", root, "catalog");
+
+    const grid = el("section", "", catSec, "catalog");
     for (const g of catalog) {
       if (categoryFilter !== "all" && g.category !== categoryFilter) continue;
       const b = btn(
-        T(g.title.de, g.title.en),
+        "",
         () => sync("create", { game: g.id }),
         grid,
+        "game-card",
       );
       b.dataset.search = [g.id, g.title.de, g.title.en, g.provider]
         .join(" ")
         .toLowerCase();
+      const iconBox = el("span", "", b, "game-icon-box");
+      iconBox.append(gameIconSvg(g.id, g.category));
+      const body = el("span", "", b, "game-card-body");
+      const titleLine = el("span", "", body, "game-card-title");
+      el("strong", T(g.title.de, g.title.en), titleLine);
+      if (g.kind === "remote") {
+        el("span", T("Extern", "Remote"), titleLine, "badge");
+      }
+      const playersText =
+        (g.min === g.max ? String(g.min) : g.min + "–" + g.max) +
+        T(" Personen", " players");
       el(
         "small",
-        (g.min === g.max ? String(g.min) : g.min + "–" + g.max) +
-          T(" Personen", " players") +
+        playersText +
           " · " +
           categoryLabel(g.category) +
-          " · " +
-          g.provider +
-          (g.duration ? " · " + g.duration : ""),
-        b,
+          (g.duration ? " · " + g.duration.replace(/ /g, "\u00a0") : ""),
+        body,
       );
     }
     const empty = el(
       "p",
       T("Keine Treffer in dieser Kategorie.", "No matches in this category."),
+      catSec,
+      "empty-state",
     );
     empty.setAttribute("role", "status");
     search.oninput = () => {
@@ -694,10 +779,14 @@ function draw() {
       activeSeat = i >= 0 && !leftSet.has(user),
       s = t.state,
       { max, min, title, renderer, kind, lateJoin } = meta,
-      isHost = (t.host || t.players[0]) === user;
+      isHost = (t.host || t.players[0]) === user,
+      activeCount = t.players.filter((p) => !leftSet.has(p)).length;
 
-    const topRow = el("div", "", root, "row");
-    el("h1", T(title.de, title.en), topRow);
+    const topRow = el("div", "", root, "table-header");
+    const titleGroup = el("div", "", topRow, "table-title-group");
+    const iconBox = el("span", "", titleGroup, "game-icon-box");
+    iconBox.append(gameIconSvg(t.game, meta.category));
+    el("h1", T(title.de, title.en), titleGroup);
     btn(
       T("Zur Lobby", "Back to lobby") +
         (tables.length > 1 ? " (" + tables.length + ")" : ""),
@@ -706,18 +795,41 @@ function draw() {
       "compact",
     );
 
+    // Seat cards strip
+    const seats = el("div", "", root, "seats-strip");
     t.players.forEach((p, j) => {
       const hasLeft = leftSet.has(p);
-      const line = el(
+      const isTurn = Boolean(s && s.winner === null && s.currentPlayer === j);
+      const isWinner = Boolean(s && s.winner === j);
+      const chip = el(
         "div",
-        j + 1 + ". " + p + (j === i ? T(" (du)", " (you)") : ""),
-        root,
-        "p" + (j % 4),
+        "",
+        seats,
+        "seat-chip" +
+          (isTurn ? " is-turn" : "") +
+          (isWinner ? " is-winner" : "") +
+          (hasLeft ? " is-left" : ""),
       );
-      if (p === (t.host || t.players[0])) el("span", "Host", line, "badge");
-      if (hasLeft) el("span", T("verlassen", "left"), line, "badge left");
+      el("span", "", chip, "seat-swatch " + seatSwatchClass(t.game, j));
+      const nameEl = el(
+        "span",
+        shortName(p) + (j === i ? T(" (du)", " (you)") : ""),
+        chip,
+        "seat-name",
+      );
+      nameEl.title = p;
+      if (p === (t.host || t.players[0])) el("span", "Host", chip, "badge");
+      if (rtcUsers.has(p)) el("span", "Call", chip, "badge live");
+      if (hasLeft) el("span", T("verlassen", "left"), chip, "badge left");
       if (s?.handSizes && s.handSizes[j] !== undefined)
-        el("span", String(s.handSizes[j]), line, "badge");
+        el(
+          "span",
+          String(s.handSizes[j]) + T(" K.", " c."),
+          chip,
+          "badge count-badge",
+        );
+      else if (s?.scores && s.scores[j] !== undefined)
+        el("span", String(s.scores[j]), chip, "badge count-badge");
     });
 
     if (kind === "remote" && t.remote?.started) {
@@ -732,232 +844,152 @@ function draw() {
       }
     } else if (!s) {
       clearExternalStage();
+      const waitBox = el("div", "", root, "waiting-panel");
       el(
-        "p",
+        "div",
         t.started
           ? T("Partie läuft.", "Game in progress.")
-          : t.players.length + " / " + max,
+          : T("Plätze belegt: ", "Seats filled: ") +
+              t.players.length +
+              " / " +
+              max +
+              (t.players.length < min
+                ? T(
+                    " (mindestens " + min + " erforderlich)",
+                    " (at least " + min + " required)",
+                  )
+                : T(" · Bereit zum Starten", " · Ready to start")),
+        waitBox,
+        "waiting-status",
       );
+      const waitActions = el("div", "", waitBox, "btn-group");
       if (i < 0 && !t.started && t.players.length < max)
-        btn(T("Beitreten", "Join"), () => sync("join"), root, "primary");
+        btn(T("Beitreten", "Join"), () => sync("join"), waitActions, "primary");
       if (isHost && !t.started && t.players.length >= min)
-        btn(T("Starten", "Start"), () => sync("start"), root, "primary");
+        btn(T("Starten", "Start"), () => sync("start"), waitActions, "primary");
       if (current.canAnnounce)
-        btn(T("Im Raum ankündigen", "Announce in room"), async () => {
-          if (
-            !confirm(
-              T(
-                "Der Bot veröffentlicht Spielname und Raumlink im Matrix-Raum. Senden?",
-                "The bot will post the game title and room link in this Matrix room. Send?",
-              ),
+        btn(
+          T("Im Raum ankündigen", "Announce in room"),
+          async () => {
+            if (
+              !confirm(
+                T(
+                  "Der Bot veröffentlicht Spielname und Raumlink im Matrix-Raum. Senden?",
+                  "The bot will post the game title and room link in this Matrix room. Send?",
+                ),
+              )
             )
-          )
-            return;
-          try {
-            await api("announce", { id: t.id, revision: t.revision });
-            await sync();
-            notice.textContent = T(
-              "Ankündigung gesendet.",
-              "Announcement sent.",
-            );
-          } catch (e) {
-            if (e.status === 412)
+              return;
+            try {
+              await api("announce", { id: t.id, revision: t.revision });
+              await sync();
               notice.textContent = T(
-                "Keine Ankündigungen in verschlüsselten Räumen.",
-                "Announcements are disabled in encrypted rooms.",
+                "Ankündigung gesendet.",
+                "Announcement sent.",
               );
-            else if (e.status === 422)
-              notice.textContent = T(
-                "Du und der Bot brauchen Schreibrechte.",
-                "You and the bot need permission to send messages.",
-              );
-            else throw e;
-          }
-        });
+            } catch (e) {
+              if (e.status === 412)
+                notice.textContent = T(
+                  "Keine Ankündigungen in verschlüsselten Räumen.",
+                  "Announcements are disabled in encrypted rooms.",
+                );
+              else if (e.status === 422)
+                notice.textContent = T(
+                  "Du und der Bot brauchen Schreibrechte.",
+                  "You and the bot need permission to send messages.",
+                );
+              else throw e;
+            }
+          },
+          waitActions,
+        );
       if (activeSeat) {
         const link = new URL("/", location.origin);
         link.searchParams.set("roomId", room);
-        btn(T("Raumlink kopieren", "Copy room link"), async () => {
-          await navigator.clipboard.writeText(link.href);
-          notice.textContent = T("Link kopiert", "Link copied");
-        });
+        btn(
+          T("Raumlink kopieren", "Copy room link"),
+          async () => {
+            await navigator.clipboard.writeText(link.href);
+            notice.textContent = T("Link kopiert", "Link copied");
+          },
+          waitActions,
+        );
       }
     } else {
       clearExternalStage();
       const turn = activeSeat && s.currentPlayer === i && s.winner === null;
-      el(
-        "h3",
-        s.winner !== null
-          ? s.forfeit
-            ? T("Gewonnen durch Aufgabe: ", "Won by forfeit: ") +
-              t.players[s.winner]
-            : s.loser != null
-              ? T("Joker bei ", "Joker held by ") + t.players[s.loser]
-              : s.winner === -1
-                ? T("Unentschieden", "Draw")
-                : T("Gewonnen hat ", "Winner ") + t.players[s.winner]
-          : turn
-            ? T("Du bist dran", "Your turn")
-            : T("Am Zug – ", "Turn – ") + t.players[s.currentPlayer],
+      const finished = s.winner !== null;
+      const statusText = finished
+        ? s.forfeit
+          ? T("Gewonnen durch Aufgabe: ", "Won by forfeit: ") +
+            shortName(t.players[s.winner])
+          : s.loser != null
+            ? T("Joker bei ", "Joker held by ") + shortName(t.players[s.loser])
+            : s.winner === -1
+              ? T("Unentschieden", "Draw")
+              : T("Gewonnen hat ", "Winner: ") + shortName(t.players[s.winner])
+        : turn
+          ? T("Du bist dran", "Your turn")
+          : T("Am Zug: ", "Turn: ") + shortName(t.players[s.currentPlayer]);
+
+      const banner = el(
+        "div",
+        "",
+        root,
+        "turn-banner" +
+          (finished ? " is-finished" : turn ? " is-your-turn" : ""),
       );
-      if (renderer === "shedding") {
-        const suits = { clubs: "♣", spades: "♠", hearts: "♥", diamonds: "♦" };
-        const face = (c) =>
-          (({ 1: "A", 11: "J", 12: "Q", 13: "K" })[c.rank] || c.rank) +
-          suits[c.suit];
-        el(
-          "p",
-          T(
-            "Lege dieselbe Farbe oder denselben Wert. Mit einer Acht wählst du die Farbe. Die letzte Karte wird automatisch angesagt.",
-            "Match suit or rank. Eights change the suit. Last card is called automatically.",
-          ),
+      banner.setAttribute("role", "status");
+      el("strong", statusText, banner);
+      if (finished && activeSeat && kind === "local" && activeCount >= min) {
+        btn(
+          T("Nochmal spielen", "Play again"),
+          () => sync("rematch"),
+          banner,
+          "primary compact",
         );
-        el(
-          "h3",
-          T("Ablage ", "Top ") +
-            face(s.discardTop) +
-            " · " +
-            T("Farbe ", "Suit ") +
-            (suits[s.currentSuit] || "?") +
-            " · " +
-            T("Stapel ", "Stock ") +
-            s.stockCount,
-        );
-        const hand = el("div", ""),
-          pick = el("div", "");
-        function choose(list, cardId) {
-          pick.replaceChildren();
-          el("p", T("Farbe wählen", "Choose suit"), pick);
-          for (const suit of list)
-            btn(suits[suit], () => sync("move", { cardId, suit }), pick);
-        }
-        for (const c of s.hand) {
-          const opt = s.legalActions.playOptions.find((m) => m.cardId === c.id);
-          const b = btn(
-            face(c),
-            () =>
-              opt.calledSuits.length
-                ? choose(opt.calledSuits, c.id)
-                : sync("move", { cardId: c.id }),
-            hand,
-            "card " + c.suit,
-          );
-          b.disabled = !turn || !opt;
-        }
-        if (turn && s.legalActions.initialSuitChoices.length)
-          choose(s.legalActions.initialSuitChoices);
-        if (turn && s.legalActions.canDraw)
-          btn(T("Ziehen", "Draw card"), () => sync("move", { draw: true }));
-      } else if (renderer === "pairs") {
-        el(
-          "p",
-          T(
-            "Gleiche Werte bilden Paare und verschwinden. Wer zuletzt den Joker hält, verliert.",
-            "Matching ranks disappear. The last player holding the Joker loses.",
-          ),
-        );
-        for (const c of s.hand)
-          el(
-            "span",
-            c.rank + ({ s: "♠", h: "♥", d: "♦", c: "♣" }[c.suit] || ""),
-            root,
-            "card " + (["h", "d"].includes(c.suit) ? "red" : ""),
-          );
-        if (turn && s.target >= 0) {
-          el("p", T("Ziehe bei ", "Draw from ") + t.players[s.target]);
-          for (
-            let cardIndex = 0;
-            cardIndex < s.handSizes[s.target];
-            cardIndex++
-          )
-            btn("? " + (cardIndex + 1), () => sync("move", { cardIndex }));
-        }
-      } else {
-        const cols = s.board[0].length;
-        const grid = el("div", "", root, "board " + renderer + " cols-" + cols);
-        grid.style.setProperty("--cols", String(cols));
-        const match = (a, b) => a && b && a.row === b.row && a.col === b.col;
-        s.board.forEach((line, row) =>
-          line.forEach((v, col) => {
-            const pos = { row, col },
-              ch = renderer === "chess" || renderer === "draughts",
-              drop = renderer === "drop",
-              side = ch ? v?.side : v;
-            const choices = s.legalMoves.filter((m) =>
-              ch
-                ? match(m.from, selected) && match(m.to, pos)
-                : drop
-                  ? m === col
-                  : match(m, pos),
-            );
-            const legal = choices.length > 0;
-            const pieceSymbol =
-              v == null
-                ? ""
-                : renderer === "draughts"
-                  ? (meta.pieces?.[v.type] ?? (v.type === "K" ? "♛" : "●"))
-                  : ch
-                    ? { P: "♟", K: "♚", Q: "♛", N: "♞", R: "♜", B: "♝" }[v.type]
-                    : "●";
-            const b = btn(
-              pieceSymbol,
-              () => {
-                if (ch && !legal) {
-                  selected = match(selected, pos) ? null : pos;
-                  draw();
-                  return;
-                }
-                if (choices.length > 1) {
-                  root
-                    .querySelectorAll(".promote-menu")
-                    .forEach((n) => n.remove());
-                  const menu = el(
-                    "div",
-                    T("Umwandlung ", "Promote "),
-                    root,
-                    "promote-menu",
-                  );
-                  for (const m of choices)
-                    btn(
-                      m.promotion,
-                      () =>
-                        sync("move", {
-                          ...pos,
-                          from: selected,
-                          promote: m.promotion,
-                        }),
-                      menu,
-                    );
-                  return;
-                }
-                return sync("move", { ...pos, from: selected });
-              },
-              grid,
-              "p" +
-                side +
-                ((row + col) % 2 ? " dark" : "") +
-                (legal ? " legal" : "") +
-                (match(pos, selected) ? " selected" : ""),
-            );
-            b.disabled = !turn || (!legal && !(ch && side === i));
-            b.ariaLabel =
-              String.fromCharCode(97 + col) +
-              (s.board.length - row) +
-              " " +
-              b.textContent;
-          }),
-        );
-        if (s.scores) el("p", s.scores[0] + " – " + s.scores[1]);
       }
+
+      const defaultFlipped =
+        (t.game === "chess" ||
+          t.game === "chinesechess" ||
+          t.game === "checkers") &&
+        i === 1;
+      const flipped = flipOverrides.has(t.id)
+        ? flipOverrides.get(t.id)
+        : defaultFlipped;
+
+      const surface = el("div", "", root, "game-surface");
+      renderGameSurface({
+        container: surface,
+        gameId: t.game,
+        renderer,
+        s,
+        t,
+        seat: i,
+        turn,
+        selected,
+        setSelected: (next) => {
+          selected = next;
+          draw();
+        },
+        flipped,
+        toggleFlip: () => {
+          flipOverrides.set(t.id, !flipped);
+          draw();
+        },
+        T,
+        de,
+        onMove: (payload) => run(() => sync("move", payload)),
+      });
     }
 
-    const ctrlRow = el("p", "", root, "row");
+    const ctrlRow = el("div", "", root, "table-controls");
     const isLive = Boolean((s && s.winner === null) || t.remote?.started);
     if (activeSeat) {
       btn(
         T("Verlassen", "Leave"),
         () => {
-          const activeCount = t.players.filter((p) => !leftSet.has(p)).length;
           const isTwoPlayerLive =
             kind === "local" && s && s.winner === null && activeCount === 2;
           const msg = isTwoPlayerLive
@@ -972,6 +1004,7 @@ function draw() {
           if (!isLive || confirm(msg)) return sync("leave");
         },
         ctrlRow,
+        "ghost-btn",
       );
     }
     if (isHost) {
@@ -990,31 +1023,10 @@ function draw() {
             return sync("close");
         },
         ctrlRow,
+        "danger-btn",
       );
     }
   }
-
-  const footer = el("p", "", root, "row");
-  if (widget)
-    btn(
-      T("Im Browser fortsetzen", "Continue in browser"),
-      async () => {
-        const { code } = await api("handoff");
-        const a = el("a", T("Jetzt öffnen (60 s)", "Open now (60 s)"), footer);
-        a.href = "/#" + code;
-        a.target = "_blank";
-        a.rel = "noopener";
-      },
-      footer,
-    );
-  btn(
-    T("Abmelden", "Sign out"),
-    async () => {
-      await api("logout");
-      reset();
-    },
-    footer,
-  );
 }
 
 if (window.parent !== window && params.get("widgetId")) {

@@ -197,6 +197,179 @@ test(
 );
 
 test(
+  "Game visualizations render SVG boards/cards, support moves, flip board, and rematch with zero errors",
+  { skip: !executablePath && "Chromium not available", timeout: 30000 },
+  async (t) => {
+    const room = "!viztest:local";
+    const alice = "@alice:local";
+    const bob = "@bob:local";
+    const bot = "@bot:local";
+    const origin = "https://activities.local";
+
+    const server = gateway(
+      {
+        BOT_ID: bot,
+        BOT_TOKEN: "test",
+        ORIGIN: origin,
+        HOMESERVER: "https://local",
+        ISSUERS: '{"local":"https://local"}',
+        FRAMES: "https://client.local",
+        ROOMS: room,
+        DB: ":memory:",
+      },
+      async (url) =>
+        url.includes("userinfo")
+          ? Response.json({ sub: url.endsWith("alice") ? alice : bob })
+          : Response.json({
+              chunk: [alice, bob, bot].map((u) => ({
+                type: "m.room.member",
+                content: { membership: "join" },
+                event_id: "$" + u,
+                state_key: u,
+              })),
+            }),
+      { accessEphemeral: true },
+    );
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const localOrigin = "http://127.0.0.1:" + server.address().port;
+    const browser = await chromium.launch({
+      executablePath,
+      args: ["--no-sandbox"],
+    });
+    t.after(async () => {
+      await browser.close();
+      server.close();
+    });
+
+    async function post(action, body, tok = "") {
+      const res = await fetch(localOrigin + "/api/v1/" + action, {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          authorization: "Bearer " + tok,
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.ok, true, action + " failed with " + res.status);
+      return res.json();
+    }
+
+    const tokA = (
+      await post("openid", { room, user: alice, access_token: "alice" })
+    ).token;
+    const tokB = (
+      await post("openid", { room, user: bob, access_token: "bob" })
+    ).token;
+
+    const context = await browser.newContext();
+    await context.route("https://activities.local/**", async (route) => {
+      const req = route.request();
+      const target = req.url().replace(origin, localOrigin);
+      const res = await fetch(target, {
+        method: req.method(),
+        headers: req.headers(),
+        body: req.postData() || undefined,
+      });
+      await route.fulfill({
+        status: res.status,
+        headers: Object.fromEntries(res.headers.entries()),
+        body: Buffer.from(await res.arrayBuffer()),
+      });
+    });
+
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+    });
+    await page.addInitScript(
+      ({ storeKey, tok }) => window.sessionStorage.setItem(storeKey, tok),
+      { storeKey: "session" + JSON.stringify([room, alice]), tok: tokA },
+    );
+
+    // 1. Connect 4: play to win, check winning cells & rematch button
+    let c4 = (await post("create", { game: "connect4" }, tokA)).table;
+    c4 = (await post("join", { id: c4.id, revision: c4.revision }, tokB)).table;
+    c4 = (await post("start", { id: c4.id, revision: c4.revision }, tokA))
+      .table;
+    for (const [idx, col] of [0, 1, 0, 1, 0, 1].entries()) {
+      c4 = (
+        await post(
+          "move",
+          { id: c4.id, revision: c4.revision, col },
+          idx % 2 ? tokB : tokA,
+        )
+      ).table;
+    }
+
+    await page.goto(
+      `${origin}/widget?roomId=${encodeURIComponent(room)}&userId=${encodeURIComponent(alice)}`,
+    );
+    await page.locator(".c4-frame").waitFor();
+    await page.locator(".c4-drop-col").first().click();
+    await page.getByText("Gewonnen hat alice").waitFor();
+    assert.equal(await page.locator(".c4-cell.is-win").count(), 4);
+    await page.getByRole("button", { name: "Nochmal spielen" }).click();
+    await page.getByText("Am Zug: bob").waitFor();
+    await post("close", { id: c4.id, revision: c4.revision + 2 }, tokA);
+
+    // 2. Chess: verify SVG pieces, legal move selection, and board flip
+    let ch = (await post("create", { game: "chess" }, tokA)).table;
+    ch = (await post("join", { id: ch.id, revision: ch.revision }, tokB)).table;
+    ch = (await post("start", { id: ch.id, revision: ch.revision }, tokA))
+      .table;
+    await page.goto(
+      `${origin}/widget?roomId=${encodeURIComponent(room)}&userId=${encodeURIComponent(alice)}`,
+    );
+    await page.locator(".board.game-chess").waitFor();
+    assert.equal(
+      await page.locator(".board.game-chess .piece-svg").count(),
+      32,
+    );
+    await page.getByRole("button", { name: /^e2 / }).click();
+    assert.ok(
+      (await page.locator(".board.game-chess .sq.legal-move").count()) >= 2,
+    );
+    await page.getByRole("button", { name: "Brett drehen" }).click();
+    assert.equal(
+      await page.locator(".board.game-chess .coord-rank").first().textContent(),
+      "1",
+    );
+    await post("close", { id: ch.id, revision: ch.revision }, tokA);
+
+    // 3. Crazy Eights: verify felt card table, draw deck back, discard card, hand cards
+    let e8 = (await post("create", { game: "eights" }, tokA)).table;
+    e8 = (await post("join", { id: e8.id, revision: e8.revision }, tokB)).table;
+    e8 = (await post("start", { id: e8.id, revision: e8.revision }, tokA))
+      .table;
+    await page.goto(
+      `${origin}/widget?roomId=${encodeURIComponent(room)}&userId=${encodeURIComponent(alice)}`,
+    );
+    await page.locator(".card-table").waitFor();
+    assert.equal(await page.locator(".pile-draw-btn.card-back").count(), 1);
+    assert.equal(await page.locator(".discard-card.playing-card").count(), 1);
+    assert.ok((await page.locator(".hand-card-btn.playing-card").count()) >= 1);
+    await post("close", { id: e8.id, revision: e8.revision }, tokA);
+
+    // 4. Xiangqi: verify river/palace SVG underlay and carved tokens
+    let xq = (await post("create", { game: "chinesechess" }, tokA)).table;
+    xq = (await post("join", { id: xq.id, revision: xq.revision }, tokB)).table;
+    xq = (await post("start", { id: xq.id, revision: xq.revision }, tokA))
+      .table;
+    await page.goto(
+      `${origin}/widget?roomId=${encodeURIComponent(room)}&userId=${encodeURIComponent(alice)}`,
+    );
+    await page.locator(".xq-underlay").waitFor();
+    assert.equal(await page.locator(".xq-token").count(), 32);
+    await post("close", { id: xq.id, revision: xq.revision }, tokA);
+
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
   "external game seats enforce every ancestor in nested Matrix clients",
   { skip: !executablePath && "Chromium not available", timeout: 30000 },
   async (t) => {
