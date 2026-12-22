@@ -85,7 +85,7 @@ function createScribblProvider(config, request = fetch) {
       );
       return { ready: Boolean(res?.ok), version };
     },
-    async createSession({ gameId }) {
+    async createSession({ gameId, hostUser }) {
       const spec = byId.get(gameId) || entries[0];
       const form = new URLSearchParams({
         language: spec.language,
@@ -105,6 +105,16 @@ function createScribblProvider(config, request = fetch) {
         redirect: "manual",
         signal: AbortSignal.timeout(6000),
       });
+      const cookies = Object.fromEntries(
+        res.headers
+          .getSetCookie()
+          .map((line) => line.split(";")[0].split("="))
+          .filter(
+            ([key, value]) =>
+              ["usersession", "lobby-id"].includes(key) &&
+              /^[a-zA-Z0-9_-]+$/.test(value),
+          ),
+      );
       let externalId = "";
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get("location") || "";
@@ -120,7 +130,9 @@ function createScribblProvider(config, request = fetch) {
         const ct = res.headers.get("content-type") || "";
         if (ct.includes("application/json")) {
           const data = await res.json();
-          externalId = String(data.lobbyId || data.id || "");
+          externalId = String(
+            data.lobbyId || data.id || cookies["lobby-id"] || "",
+          );
         } else {
           const text = await res.text();
           const match = text.match(/ssrEnterLobby\/([A-Za-z0-9_-]+)/);
@@ -132,7 +144,15 @@ function createScribblProvider(config, request = fetch) {
           status: 502,
         });
       }
-      return { externalId, meta: { language: spec.language } };
+      return {
+        externalId,
+        meta: {
+          language: spec.language,
+          ...(hostUser && cookies.usersession
+            ? { owner: hostUser, ownerSession: cookies.usersession }
+            : {}),
+        },
+      };
     },
     async issueLaunch({ externalId }) {
       const url = baseUrl + "/lobby/" + encodeURIComponent(externalId);

@@ -2,6 +2,9 @@
 const http = require("node:http");
 const { randomBytes } = require("node:crypto");
 const secret = () => randomBytes(32).toString("base64url");
+const storageScript = require("node:fs").readFileSync(
+  require.resolve("./frame-storage.js"),
+);
 const cookie = "__Host-MatrixSeat";
 const claimPage = `<!doctype html><meta charset=utf-8><title>Matrix Activities</title><script>
 const ticket=location.hash.slice(1);
@@ -85,10 +88,16 @@ module.exports = function protect(provider, config) {
     ]) {
       if (req.headers[k] !== undefined) headers[k] = req.headers[k];
     }
-    const cookies = req.headers.cookie
-      .split(/;\s*/)
-      .filter((x) => !x.startsWith(cookie + "="))
-      .join("; ");
+    const entry = req.method === "GET" && req.url === seat.path.split("#")[0];
+    if (entry) headers["accept-encoding"] = "identity";
+    const cookies = seat.gameCookies
+      ? [...seat.gameCookies]
+          .map(([key, value]) => key + "=" + value)
+          .join("; ")
+      : req.headers.cookie
+          .split(/;\s*/)
+          .filter((x) => !x.startsWith(cookie + "="))
+          .join("; ");
     if (cookies) headers.cookie = cookies;
     if (upgrade)
       Object.assign(headers, { connection: "Upgrade", upgrade: "websocket" });
@@ -130,10 +139,56 @@ module.exports = function protect(provider, config) {
       };
       delete h.connection;
       delete h["x-frame-options"];
+      if (seat.gameCookies && h["set-cookie"]) {
+        for (const raw of h["set-cookie"]) {
+          const [name, value] = raw.split(";")[0].split("=");
+          if (
+            ["usersession", "lobby-id"].includes(name) &&
+            /^[a-zA-Z0-9_-]+$/.test(value)
+          )
+            seat.gameCookies.set(name, value);
+        }
+        delete h["set-cookie"];
+      }
       if (h["set-cookie"])
         h["set-cookie"] = h["set-cookie"].filter(
           (v) => !v.startsWith(cookie + "="),
         );
+      if (
+        entry &&
+        incoming.statusCode === 200 &&
+        /^text\/html\b/i.test(h["content-type"]) &&
+        !h["content-encoding"]
+      ) {
+        delete h["content-length"];
+        delete h["etag"];
+        res.writeHead(200, h);
+        // Keep standards mode and insert before upstream scripts run.
+        const first = [];
+        let size = 0;
+        function prefix(chunk) {
+          first.push(chunk);
+          size += chunk.length;
+          if (size < 256) return;
+          incoming.off("data", prefix);
+          incoming.off("end", flush);
+          flush();
+          incoming.pipe(res);
+        }
+        function flush() {
+          const body = Buffer.concat(first);
+          const preamble =
+            body.toString("latin1", 0, 256).match(/^\s*<!DOCTYPE html>/i)?.[0]
+              .length ?? 0;
+          res.write(body.subarray(0, preamble));
+          res.write('<script src="/_seat/storage.js"></script>');
+          res.write(body.subarray(preamble));
+          if (incoming.readableEnded) res.end();
+        }
+        incoming.on("data", prefix);
+        incoming.once("end", flush);
+        return;
+      }
       res.writeHead(incoming.statusCode, h);
       incoming.pipe(res);
     });
@@ -177,6 +232,10 @@ module.exports = function protect(provider, config) {
     const deny = () => res.writeHead(403).end();
     if (req.headers.origin && req.headers.origin !== publicOrigin)
       return deny();
+    if (req.url === "/_seat/storage.js" && req.method === "GET") {
+      res.setHeader("Content-Type", "text/javascript");
+      return res.end(storageScript);
+    }
     if (req.url.startsWith("/_seat/")) {
       expire();
       if (req.method !== "POST" || req.headers.origin !== publicOrigin)
@@ -263,6 +322,11 @@ module.exports = function protect(provider, config) {
       if (target.origin !== publicOrigin || active?.id !== args.externalId)
         throw Error("Invalid target");
       const seat = seats.get(args.userId) || { connections: new Set() };
+      if (config.type === "scribbl" && !seat.gameCookies) {
+        seat.gameCookies = new Map([["lobby-id", args.externalId]]);
+        if (args.meta?.owner === args.userId && args.meta.ownerSession)
+          seat.gameCookies.set("usersession", args.meta.ownerSession);
+      }
       Object.assign(seat, {
         path: target.pathname + target.search + target.hash,
         ticket: secret(),

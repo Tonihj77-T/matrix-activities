@@ -117,7 +117,7 @@ function createVttProvider(config, request = fetch) {
     async issueLaunch({ externalId, userId, displayName }) {
       const name = (displayName || userId.split(":")[0].slice(1)).slice(0, 32);
       const url = new URL(baseUrl + "/" + encodeURIComponent(externalId));
-      url.hash = "player=" + encodeURIComponent(name);
+      url.hash = encodeURIComponent(JSON.stringify({ player: name }));
       return { url: url.href, embeddable };
     },
     async closeSession({ externalId }) {

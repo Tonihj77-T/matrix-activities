@@ -279,14 +279,40 @@ test(
         cert: fs.readFileSync(cert),
       });
       const url = "https://games.test:" + (await listen(server));
+      const realPort = Number(
+        process.env[type === "vtt" ? "VTT_TEST_PORT" : "SCRIBBL_TEST_PORT"],
+      );
       const p = loadProviders({
         ORIGIN: activities,
         FRAMES: clients.join(" ") + " vector://vector",
-        PROVIDERS: JSON.stringify([{ type, url, upstream }]),
+        PROVIDERS: JSON.stringify([
+          {
+            type,
+            url,
+            upstream: realPort ? "http://127.0.0.1:" + realPort : upstream,
+          },
+        ]),
       }).at(-1);
       server.on("request", (req, res) => p.listener.emit("request", req, res));
       t.after(() => p.shutdown());
-      const session = await p.createSession({ gameId: p.listGames()[0].id });
+      const session = await p.createSession({
+        gameId: p.listGames()[0].id,
+        hostUser: "@a:test",
+      });
+      if (realPort) {
+        server.on("upgrade", (req, socket, head) =>
+          p.listener.emit("upgrade", req, socket, head),
+        );
+        await playAtTable(
+          browser,
+          p,
+          session,
+          clients,
+          type,
+          (value) => (target = value),
+        );
+        continue;
+      }
       for (const client of [...clients, "https://unknown.test:" + port]) {
         const page = await browser.newPage({ ignoreHTTPSErrors: true });
         const launch = await p.issueLaunch({
@@ -314,3 +340,66 @@ test(
     }
   },
 );
+
+async function playAtTable(browser, p, session, clients, type, setTarget) {
+  const pages = [],
+    sockets = [],
+    events = [[], []];
+  async function until(predicate) {
+    for (let i = 0; i < 100; i++) {
+      if (predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail(
+      type +
+        " event timeout " +
+        JSON.stringify(events.map((list) => list.map((m) => m.func || m.type))),
+    );
+  }
+  for (const [i, client] of clients.entries()) {
+    const page = await browser.newPage({ ignoreHTTPSErrors: true });
+    pages.push(page);
+    setTarget(
+      (await p.issueLaunch({ ...session, userId: i ? "@b:test" : "@a:test" }))
+        .url,
+    );
+    page.on("websocket", (ws) => {
+      sockets[i] = ws;
+      ws.on("framereceived", ({ payload }) =>
+        events[i].push(JSON.parse(payload)),
+      );
+    });
+    await page.goto(client);
+    await until(() =>
+      events[i].some((m) => m.type === "ready" || m.func === "state"),
+    );
+  }
+  if (type === "scribbl") {
+    const button = (page) =>
+      page
+        .frameLocator("iframe")
+        .frameLocator("iframe")
+        .locator("#force-start-button");
+    assert.equal(await button(pages[1]).isVisible(), false);
+    await button(pages[0]).click({ timeout: 4000 });
+    await until(() =>
+      events.every((list) => list.some((m) => m.type === "next-turn")),
+    );
+  } else {
+    await until(() =>
+      events.every((list) =>
+        list.some(
+          (m) =>
+            m.func === "meta" &&
+            m.args.activePlayers?.slice().sort().join(",") === "a,b",
+        ),
+      ),
+    );
+  }
+  const closed = sockets[1].waitForEvent("close", { timeout: 5000 });
+  await p.revokeParticipant({ ...session, userId: "@b:test" });
+  await closed;
+  assert.equal(sockets[0].isClosed(), false);
+  await p.closeSession(session);
+  for (const page of pages) await page.close();
+}

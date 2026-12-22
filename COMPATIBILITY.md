@@ -45,3 +45,13 @@ In einem privaten Test­raum mit zwei voneinander getrennten Geräten den RTC-An
 `node live.cjs` unterstützt zwei dedizierte Testkonten. `MATRIX_TEST_USER`, `MATRIX_TEST_HS`, `MATRIX_TEST_ISSUER` und `MATRIX_TEST_RTC` beziehen sich auf das erste Konto und dessen Server. `MATRIX_TEST_PEER` ist die vollständige Matrix-ID des zweiten Kontos bei matrix.org. Das Passwort und der zweite Zugangstoken kommen aus `MATRIX_TEST_PASSWORD` und `MATRIX_TEST_PEER_TOKEN` oder über zwei Zeilen Standardeingabe. Keine Zugangsdaten ins Repository oder in die Shell-Historie schreiben.
 
 Der Test legt einen privaten Raum an, lädt das zweite Konto ein und prüft beide OpenID-Anmeldungen. Mit RTC-Dienst fordert er für beide Geräte LiveKit-Zugänge an, setzt kurzlebige MatrixRTC-Mitgliedschaften und prüft die Sichtbarkeit im Gateway. Zwei Chromium-Profile mit synthetischen Medien müssen jeweils mehr dekodierte Videoframes und empfangene Audiosamples beim Verbindungsaufbau, nach vier Spielzügen und am Spielende melden. Die Spielzüge erfolgen über die API. Dieser Test prüft keine Sable-Oberfläche. Ein optionaler Diagnoselauf über einen lokalen LiveKit-Dienst mit `QA_LIVEKIT_SECRET` lässt einen fehlgeschlagenen externen Test weiterhin fehlschlagen.
+
+## Verschachtelte externe Spiele mit echten Servern
+
+Der reguläre Chromium-Test prüft die erlaubten und abgewiesenen Frame-Ketten mit einem Testserver. Für die Spielprotokolle lassen sich zusätzlich lokale, unbenutzte Testinstanzen angeben.
+
+```sh
+VTT_TEST_PORT=8272 SCRIBBL_TEST_PORT=8080 node --test --test-name-pattern='every ancestor' ui.test.js
+```
+
+Geprüft mit VirtualTabletop `cdc2a5e0` und `biosmarcel/scribble.rs@sha256:eadcb7bf7a18d111a4e9dce05e5639cab375b83f7e878313746c39eb33397588`. Zwei getrennte Browserprofile öffnen das Spiel über verschachtelte HTTPS-Testseiten für Client und Widget. VTT meldet beiden dieselben aktiven Spieler. Bei Scribble startet der Gastgeber die Runde und beide erhalten den ersten Zug. Danach entzieht das Gateway dem Gast den Zugang und prüft beide WebSocket-Verbindungen. Bei gesperrtem Web Storage gelten die Spieleinstellungen nur bis zum Neuladen des Dokuments.
