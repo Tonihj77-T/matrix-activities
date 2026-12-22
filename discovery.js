@@ -7,7 +7,7 @@ const https = require("node:https");
 const net = require("node:net");
 
 const HOSTNAME_RE =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/;
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9][a-z0-9-]{0,57}[a-z0-9])$/;
 const MAX_WELL_KNOWN_BYTES = 16384;
 const MAX_RESPONSE_BYTES = 65536;
 const POSITIVE_TTL_MS = 30 * 60 * 1000;
@@ -228,7 +228,8 @@ function pinnedHttpsGet(
       },
       (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400) {
-          res.resume();
+          res.destroy();
+          req.destroy();
           return fail(Error("Redirects disallowed"));
         }
         const chunks = [];
@@ -379,7 +380,11 @@ function createDiscovery(
 
     // 3. Check cache.
     const cached = cache.get(key);
-    if (cached && cached.expiry > Date.now()) return cached.value;
+    if (cached && cached.expiry > Date.now()) {
+      cache.delete(key);
+      cache.set(key, cached);
+      return cached.value;
+    }
 
     const parsed = parseServerName(key);
     if (!parsed) {

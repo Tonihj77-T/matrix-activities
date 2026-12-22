@@ -265,7 +265,7 @@ function finishGame(state, winner) {
   state.handSizes = state.hands.map((h) => h.length);
 }
 
-function handleMove(move, state, seat) {
+function handleMove(move, state, seat, opts = {}) {
   if (state.winner !== null) return "Game over";
   if (!move || typeof move !== "object") return "Invalid move";
   if (!Number.isInteger(seat) || seat < 0 || seat >= state.hands.length) {
@@ -302,9 +302,13 @@ function handleMove(move, state, seat) {
     return null;
   }
 
+  const maybeClearVuln = () => {
+    if (!opts.preserveVulnerability) clearExpiredUnoVulnerability(state, seat);
+  };
+
   if (state.phase === "choose-initial-color") {
     if (!COLORS.includes(move.color)) return "Invalid color";
-    clearExpiredUnoVulnerability(state, seat);
+    maybeClearVuln();
     state.currentColor = move.color;
     state.phase = "play";
     state.lastEvent = {
@@ -318,7 +322,7 @@ function handleMove(move, state, seat) {
   if (state.phase === "challenge-wild4") {
     const pending = state.pendingWild4;
     if (!pending || pending.target !== seat) return "Invalid challenge state";
-    clearExpiredUnoVulnerability(state, seat);
+    maybeClearVuln();
     if (move.acceptWild4 === true) {
       const drawn = drawCards(state, seat, 4);
       state.pendingWild4 = null;
@@ -336,11 +340,13 @@ function handleMove(move, state, seat) {
       state.phase = "play";
       if (pending.offenderHadColor) {
         const drawn = drawCards(state, pending.by, 4);
+        if (pending.prevColor) state.currentColor = pending.prevColor;
         state.currentPlayer = seat;
         state.lastEvent = {
           type: "wild4-caught",
           actor: seat,
           target: pending.by,
+          color: state.currentColor,
           count: drawn.length,
         };
       } else {
@@ -362,7 +368,7 @@ function handleMove(move, state, seat) {
     if (state.phase !== "play") return "Cannot draw now";
     refillDrawPile(state);
     if (!state.drawPile.length) return "Deck empty";
-    clearExpiredUnoVulnerability(state, seat);
+    maybeClearVuln();
     const [card] = drawCards(state, seat, 1);
     const top = topCard(state);
     if (isCardPlayable(card, top, state.currentColor)) {
@@ -380,7 +386,7 @@ function handleMove(move, state, seat) {
 
   if (move.pass === true) {
     if (state.phase === "drawn") {
-      clearExpiredUnoVulnerability(state, seat);
+      maybeClearVuln();
       state.phase = "play";
       state.drawnCardId = null;
       state.currentPlayer = nextSeat(state, seat, 1);
@@ -389,7 +395,7 @@ function handleMove(move, state, seat) {
     }
     const actions = computeLegalActions(state, seat);
     if (state.phase === "play" && actions.canPass) {
-      clearExpiredUnoVulnerability(state, seat);
+      maybeClearVuln();
       state.currentPlayer = nextSeat(state, seat, 1);
       state.lastEvent = { type: "pass-empty", actor: seat };
       return null;
@@ -411,7 +417,7 @@ function handleMove(move, state, seat) {
     return "Must choose color";
   }
 
-  clearExpiredUnoVulnerability(state, seat);
+  maybeClearVuln();
 
   const prevColor = state.currentColor;
   const offenderHadColor =
@@ -452,7 +458,7 @@ function handleMove(move, state, seat) {
       declaredUno = true;
     } else {
       state.unoCalled[seat] = false;
-      state.unoVulnerable = seat;
+      if (!opts.preserveVulnerability) state.unoVulnerable = seat;
     }
   } else {
     state.unoCalled[seat] = false;
@@ -591,6 +597,20 @@ function playerView(state, seat) {
   };
 }
 
+function onLeave(state, seat) {
+  if (state.unoVulnerable === seat) state.unoVulnerable = null;
+}
+
+function passAbandoned(state, seat) {
+  if (state.winner !== null || state.currentPlayer !== seat) return false;
+  state.phase = "play";
+  state.drawnCardId = null;
+  state.pendingWild4 = null;
+  state.currentPlayer = nextSeat(state, seat, 1);
+  state.lastEvent = { type: "pass-empty", actor: seat };
+  return true;
+}
+
 module.exports = {
   maxPlayers: 10,
   COLORS,
@@ -599,4 +619,6 @@ module.exports = {
   initGame,
   handleMove,
   playerView,
+  onLeave,
+  passAbandoned,
 };

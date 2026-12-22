@@ -74,16 +74,16 @@ function createScribblProvider(config, request = fetch) {
     frameOrigins: () => (embeddable ? [origin] : []),
     listGames: () => entries.map(({ language, ...publicEntry }) => publicEntry),
     async health() {
-      const res = await request(baseUrl + "/v1/stats", {
+      const stats = await request(baseUrl + "/v1/stats", {
         redirect: "error",
         signal: AbortSignal.timeout(4000),
-      }).catch(() =>
-        request(baseUrl + "/", {
-          redirect: "error",
-          signal: AbortSignal.timeout(4000),
-        }),
-      );
-      return { ready: Boolean(res?.ok), version };
+      }).catch(() => null);
+      if (stats?.ok) return { ready: true, version };
+      const root = await request(baseUrl + "/", {
+        redirect: "error",
+        signal: AbortSignal.timeout(4000),
+      }).catch(() => null);
+      return { ready: Boolean(root?.ok), version };
     },
     async createSession({ gameId, hostUser }) {
       const spec = byId.get(gameId) || entries[0];

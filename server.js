@@ -72,7 +72,7 @@ function extractRtcParticipants(events, now = Date.now()) {
           typeof ev.sender === "string" && ev.sender.startsWith("@")
             ? ev.sender
             : typeof ev.state_key === "string"
-              ? ev.state_key.match(/^_(@[^:]+:[^_]+)/)?.[1] ||
+              ? ev.state_key.match(/^_?(@[^:]+:[^_]+)/)?.[1] ||
                 ev.state_key.replace(/^_/, "").split("_")[0]
               : "";
         if (uid.startsWith("@")) participants.add(uid);

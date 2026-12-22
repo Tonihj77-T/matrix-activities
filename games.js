@@ -76,6 +76,9 @@ function runtime(providers = local) {
         t.state.forfeit = true;
         if ("loser" in t.state) t.state.loser = null;
       } else {
+        if (typeof adapter.provider.onLeave === "function") {
+          adapter.provider.onLeave(t.game, t.state, i);
+        }
         advanceAbandoned(adapter.provider, t);
       }
     }
@@ -152,9 +155,19 @@ function runtime(providers = local) {
       case "move": {
         check(entry.kind === "local", 400);
         check(i >= 0 && !leftList(t).includes(u), 403);
-        const allowOutOfTurn = b.catchUno === true && entry.renderer === "uno";
+        const allowOutOfTurn =
+          Boolean(t.state) && b.catchUno === true && entry.renderer === "uno";
+        if (b.catchUno === true) {
+          check(
+            Object.keys(b).every((k) =>
+              ["action", "id", "revision", "catchUno"].includes(k),
+            ),
+            400,
+          );
+        }
         check(
-          (allowOutOfTurn || t.state?.currentPlayer === i) &&
+          Boolean(t.state) &&
+            (allowOutOfTurn || t.state.currentPlayer === i) &&
             t.state.winner === null,
           409,
         );

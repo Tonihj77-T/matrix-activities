@@ -714,3 +714,60 @@ test("SQLite restart reserves both VTT instances before the first membership ref
     "second.example.org",
   );
 });
+
+test("MatrixRTC parser extracts MXIDs containing underscores from state_key fallback", async (t) => {
+  const dana = "@dana_smith:local";
+  const eve = "@eve_jones:local";
+  const server = gateway({ ...env, ROOMS: "*" }, async (url) => {
+    if (url.includes("userinfo")) return Response.json({ sub: alice });
+    if (url.includes("/sync?")) {
+      return Response.json({
+        rooms: {
+          join: {
+            "!rtc-under:local": {
+              state: {
+                events: [
+                  {
+                    type: "org.matrix.msc3401.call.member",
+                    state_key: "_" + dana + "_DEV1",
+                    content: {
+                      application: "m.call",
+                      expires_ts: Date.now() + 60000,
+                    },
+                  },
+                  {
+                    type: "org.matrix.msc3401.call.member",
+                    state_key: eve + "_DEV2",
+                    content: {
+                      application: "m.call",
+                      expires_ts: Date.now() + 60000,
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+    }
+    return Response.json({
+      chunk: [alice, bot].map((u) => ({
+        type: "m.room.member",
+        content: { membership: "join" },
+        event_id: "$" + u,
+        state_key: u,
+      })),
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+  const { token } = await post("openid", {
+    user: alice,
+    room: "!rtc-under:local",
+    access_token: "alice",
+  });
+  const st = await post("status", {}, token);
+  a.equal(st.rtc.active, true);
+  a.deepEqual(st.rtc.participants.sort(), [dana, eve].sort());
+});

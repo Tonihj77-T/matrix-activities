@@ -299,7 +299,8 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
         await call?.check("mid-game reload");
       }
     }
-    await two.getByText("Gewonnen hat " + a.user_id).waitFor();
+    const winnerName = a.user_id.slice(1, a.user_id.indexOf(":"));
+    await two.getByText("Gewonnen hat " + winnerName).waitFor();
     await call?.check("game won");
     await one.getByText("Tisch schließen").click();
     await two.getByText("Spiel auswählen").waitFor();

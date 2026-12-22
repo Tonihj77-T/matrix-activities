@@ -115,6 +115,10 @@ function adapt(id, version, manifest, load) {
       if (state.messages) state.messages = [];
       return true;
     },
+    onLeave(game, state, seat) {
+      const engine = modules.get(game);
+      if (typeof engine.onLeave === "function") engine.onLeave(state, seat);
+    },
     skipTurn(game, state, seat) {
       const engine = modules.get(game);
       const { renderer } = metadata.get(game);
@@ -122,49 +126,70 @@ function adapt(id, version, manifest, load) {
       if (renderer === "uno") {
         const view = engine.playerView(state, seat);
         const actions = view.legalActions;
+        const skipOpts = { preserveVulnerability: true };
         if (actions?.initialColorChoices?.length) {
           return (
             engine.handleMove(
               { color: actions.initialColorChoices[0] },
               state,
               seat,
+              skipOpts,
             ) === null
           );
         }
         if (actions?.canAcceptWild4) {
-          return engine.handleMove({ acceptWild4: true }, state, seat) === null;
+          return (
+            engine.handleMove({ acceptWild4: true }, state, seat, skipOpts) ===
+            null
+          );
         }
         if (actions?.canPass && state.phase === "drawn") {
-          return engine.handleMove({ pass: true }, state, seat) === null;
+          return (
+            engine.handleMove({ pass: true }, state, seat, skipOpts) === null
+          );
         }
         if (actions?.canDraw) {
-          if (engine.handleMove({ draw: true }, state, seat) !== null)
+          if (engine.handleMove({ draw: true }, state, seat, skipOpts) !== null)
             return false;
           if (
             state.winner === null &&
             state.currentPlayer === seat &&
             state.phase === "drawn"
           ) {
-            return engine.handleMove({ pass: true }, state, seat) === null;
+            return (
+              engine.handleMove({ pass: true }, state, seat, skipOpts) === null
+            );
           }
           return true;
         }
         if (actions?.canPass) {
-          return engine.handleMove({ pass: true }, state, seat) === null;
-        }
-        const opt =
-          actions?.playOptions?.find((o) => !o.calledColors?.length) ||
-          actions?.playOptions?.[0];
-        if (opt) {
           return (
-            engine.handleMove(
-              { cardId: opt.cardId, color: opt.calledColors?.[0], uno: false },
-              state,
-              seat,
-            ) === null
+            engine.handleMove({ pass: true }, state, seat, skipOpts) === null
           );
         }
-        return false;
+        if (state.hands[seat]?.length > 1) {
+          const opt =
+            actions?.playOptions?.find((o) => !o.calledColors?.length) ||
+            actions?.playOptions?.[0];
+          if (opt) {
+            return (
+              engine.handleMove(
+                {
+                  cardId: opt.cardId,
+                  color: opt.calledColors?.[0],
+                  uno: false,
+                },
+                state,
+                seat,
+                skipOpts,
+              ) === null
+            );
+          }
+        }
+        return (
+          typeof engine.passAbandoned === "function" &&
+          engine.passAbandoned(state, seat)
+        );
       }
       if (renderer === "shedding") {
         const view = engine.playerView(state, seat);
@@ -205,7 +230,8 @@ function adapt(id, version, manifest, load) {
       const engine = modules.get(game),
         { renderer, publicGrid, columns } = metadata.get(game);
       const { currentPlayer, winner } = state;
-      if (renderer === "pairs")
+      if (renderer === "pairs") {
+        const safePairs = engine.playerView(state, seat);
         return {
           currentPlayer,
           winner,
@@ -214,7 +240,10 @@ function adapt(id, version, manifest, load) {
           loser: state.loser,
           hand: state.hands[seat],
           target: engine.drawTarget(state, seat),
+          lastDraw: safePairs.lastDraw || null,
+          lastDiscards: safePairs.lastDiscards || null,
         };
+      }
       if (publicGrid) {
         const board = columns
           ? Array.from({ length: state.board.length / columns }, (_, i) =>

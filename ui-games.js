@@ -248,7 +248,12 @@ function renderOpponentsStrip(table, t, s, seat, ctx = {}) {
     } else if (hasUno) {
       make("span", "UNO", chip, "badge uno-badge");
     } else if (isVuln) {
-      make("span", "1!", chip, "badge uno-warn-badge");
+      const warn = make("span", "1!", chip, "badge uno-warn-badge");
+      const tip = ctx.T
+        ? ctx.T("UNO nicht angesagt", "UNO not called")
+        : "UNO not called";
+      warn.title = tip;
+      warn.setAttribute("aria-label", tip);
     }
   }
 }
@@ -436,6 +441,55 @@ function renderPairs(ctx) {
   const table = make("div", "", container, "card-table");
 
   renderOpponentsStrip(table, t, s, seat, ctx);
+
+  const pairsEvents = [];
+  if (
+    s.lastDraw &&
+    Number.isInteger(s.lastDraw.to) &&
+    Number.isInteger(s.lastDraw.from)
+  ) {
+    const drawer = shortName(t.players[s.lastDraw.to] || "");
+    const target = shortName(t.players[s.lastDraw.from] || "");
+    if (s.lastDraw.card) {
+      const c = s.lastDraw.card;
+      const sKey = normalizeSuit(c.suit);
+      const cardLabel = sKey
+        ? formatRank(c.rank) + " " + (suitNames[sKey] || sKey)
+        : "Joker";
+      pairsEvents.push(
+        drawer +
+          T(" zog ", " drew ") +
+          cardLabel +
+          T(" von ", " from ") +
+          target,
+      );
+    } else {
+      pairsEvents.push(
+        drawer + T(" zog eine Karte von ", " drew a card from ") + target,
+      );
+    }
+  }
+  if (
+    s.lastDiscards?.pairs?.length &&
+    Number.isInteger(s.lastDiscards.player)
+  ) {
+    const who = shortName(t.players[s.lastDiscards.player] || "");
+    const ranks = s.lastDiscards.pairs
+      .map((p) => formatRank(p.rank))
+      .join(", ");
+    pairsEvents.push(
+      T("Letztes Paar: ", "Last pair: ") + who + " (" + ranks + ")",
+    );
+  }
+  if (pairsEvents.length) {
+    const evBar = make(
+      "div",
+      pairsEvents.join(" · "),
+      table,
+      "uno-event-bar pairs-event-bar",
+    );
+    evBar.setAttribute("role", "status");
+  }
 
   // Draw from opponent fan when it's your turn
   if (turn && s.target >= 0 && s.handSizes?.[s.target] > 0) {
@@ -1074,7 +1128,8 @@ function unoEventText(ev, t, T, de) {
         nameOf(ev.target) +
         T(" zog ", " drew ") +
         ev.count +
-        T(" Strafkarten.", " penalty cards.")
+        T(" Strafkarten.", " penalty cards.") +
+        (col ? T(" Farbe: ", " Color: ") + col + "." : "")
       );
     case "wild4-failed":
       return (
@@ -1251,16 +1306,22 @@ function renderUno(ctx) {
   );
 
   // Catch missed UNO (allowed out of turn!) or late self-call
+  const vulnSeat = s.unoVulnerable;
+  const leftSet = new Set(t.left || []);
   const canCatchAnytime = Boolean(
     s.winner === null &&
     seat >= 0 &&
-    !(t.left || []).includes(t.players[seat]) &&
+    !leftSet.has(t.players[seat]) &&
+    Number.isInteger(vulnSeat) &&
+    vulnSeat >= 0 &&
+    vulnSeat < t.players.length &&
+    !leftSet.has(t.players[vulnSeat]) &&
     legal.canCatchUno,
   );
   if (canCatchAnytime || (turn && legal.canCallUno)) {
     const unoActionBar = make("div", "", table, "uno-alert-actions");
     if (canCatchAnytime) {
-      const targetName = shortName(t.players[s.unoVulnerable]);
+      const targetName = shortName(t.players[vulnSeat]);
       const catchBtn = make(
         "button",
         T("UNO vergessen! ", "Catch missed UNO! ") + targetName + " (+2)",
@@ -1304,12 +1365,16 @@ function renderUno(ctx) {
           prevCol +
           ") zieht " +
           offender +
-          " 4 Karten. Sonst ziehst du 6.",
+          " 4 Karten und die Farbe bleibt " +
+          prevCol +
+          ". Sonst ziehst du 6.",
         "If " +
           offender +
           " actually held " +
           prevCol +
-          ", they draw 4. Otherwise you draw 6.",
+          ", they draw 4 and the color reverts to " +
+          prevCol +
+          ". Otherwise you draw 6.",
       ),
       challenger,
     );

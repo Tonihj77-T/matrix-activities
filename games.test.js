@@ -118,7 +118,11 @@ for (const { id: game } of catalog)
         const s = view(t, "a").state;
         a.deepEqual(s.hand, t.state.hands[0]);
         a.equal(s.hands, undefined);
-        a.equal(s.lastDraw, undefined);
+        if (s.lastDraw) {
+          const sees = s.lastDraw.from === 0 || s.lastDraw.to === 0;
+          if (sees) a.ok(s.lastDraw.card);
+          else a.equal(s.lastDraw.card, null);
+        }
         play({
           cardIndex: require("node:crypto").randomInt(
             t.state.hands[
@@ -240,10 +244,12 @@ test("UNO enforces 108-card deck, 2p reverse-as-skip, draw-then-play, UNO catch,
   a.equal(w.hands[0].length, 3);
   a.equal(w.currentPlayer, 1);
   a.equal(w.phase, "challenge-wild4");
-  // Challenge the Wild+4 bluff: seat 0 draws 4, seat 1 keeps turn!
+  // Challenge the Wild+4 bluff: seat 0 draws 4, seat 1 keeps turn, color reverts!
   a.equal(uno.handleMove({ challengeWild4: true }, w, 1), null);
   a.equal(w.hands[0].length, 7);
   a.equal(w.currentPlayer, 1);
+  a.equal(w.currentColor, "red");
+  a.equal(w.lastEvent.color, "red");
   a.equal(w.phase, "play");
 
   // 2-player out-of-turn catchUno on Skip / Reverse / Draw 2
@@ -392,4 +398,111 @@ test("UNO enforces 108-card deck, 2p reverse-as-skip, draw-then-play, UNO catch,
   });
   a.equal(big.state.winner, null);
   a.equal(big.players[0], "p1");
+});
+
+test("UNO rejects invalid catchUno requests and preserves fairness when players leave", () => {
+  // catchUno before start returns 409 (not 503), extraneous fields return 400
+  let pre = act(null, "a", { action: "create", game: "uno" });
+  pre = act(pre, "b", { id: pre.id, revision: pre.revision, action: "join" });
+  a.throws(
+    () =>
+      act(pre, "b", {
+        id: pre.id,
+        revision: pre.revision,
+        action: "move",
+        catchUno: true,
+      }),
+    (err) => err.status === 409,
+  );
+  pre = act(pre, "a", { id: pre.id, revision: pre.revision, action: "start" });
+  a.throws(
+    () =>
+      act(pre, "b", {
+        id: pre.id,
+        revision: pre.revision,
+        action: "move",
+        catchUno: true,
+        cardId: "fake",
+      }),
+    (err) => err.status === 400,
+  );
+
+  // Departed player who was unoVulnerable has vulnerability cleared
+  let vuln = act(null, "a", { action: "create", game: "uno" });
+  vuln = act(vuln, "b", {
+    id: vuln.id,
+    revision: vuln.revision,
+    action: "join",
+  });
+  vuln = act(vuln, "c", {
+    id: vuln.id,
+    revision: vuln.revision,
+    action: "join",
+  });
+  vuln = act(vuln, "a", {
+    id: vuln.id,
+    revision: vuln.revision,
+    action: "start",
+  });
+  vuln.state.unoVulnerable = 0;
+  vuln.state.hands[0] = [{ id: "a1", color: "red", value: "5" }];
+  vuln.state.handSizes = vuln.state.hands.map((h) => h.length);
+  vuln.state.currentPlayer = 1;
+  vuln = act(vuln, "a", {
+    id: vuln.id,
+    revision: vuln.revision,
+    action: "leave",
+  });
+  a.equal(vuln.state.unoVulnerable, null);
+  a.equal(view(vuln, "b").state.legalActions.canCatchUno, false);
+
+  // Intermediate leave runs skipTurn without clearing another active player's vulnerability
+  // or making the departed player UNO-vulnerable when playing down to 1 card
+  let mid = act(null, "a", { action: "create", game: "uno" });
+  mid = act(mid, "b", { id: mid.id, revision: mid.revision, action: "join" });
+  mid = act(mid, "c", { id: mid.id, revision: mid.revision, action: "join" });
+  mid = act(mid, "a", { id: mid.id, revision: mid.revision, action: "start" });
+  mid.state.phase = "play";
+  mid.state.drawPile = [];
+  mid.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  mid.state.currentColor = "red";
+  mid.state.direction = 1;
+  mid.state.hands = [
+    [{ id: "a1", color: "blue", value: "9" }],
+    [
+      { id: "b1", color: "red", value: "2" },
+      { id: "b2", color: "green", value: "3" },
+    ],
+    [{ id: "c1", color: "yellow", value: "4" }],
+  ];
+  mid.state.handSizes = [1, 2, 1];
+  mid.state.unoCalled = [false, false, true];
+  mid.state.unoVulnerable = 0;
+  mid.state.currentPlayer = 1;
+  mid = act(mid, "b", { id: mid.id, revision: mid.revision, action: "leave" });
+  a.equal(mid.state.currentPlayer, 2);
+  a.equal(mid.state.unoVulnerable, 0);
+
+  // Departed player with 1 card and empty deck passes via passAbandoned without winning
+  let ab = act(null, "a", { action: "create", game: "uno" });
+  ab = act(ab, "b", { id: ab.id, revision: ab.revision, action: "join" });
+  ab = act(ab, "c", { id: ab.id, revision: ab.revision, action: "join" });
+  ab = act(ab, "a", { id: ab.id, revision: ab.revision, action: "start" });
+  ab.state.phase = "play";
+  ab.state.drawPile = [];
+  ab.state.discardPile = [{ id: "top", color: "red", value: "1" }];
+  ab.state.currentColor = "red";
+  ab.state.direction = 1;
+  ab.state.hands = [
+    [{ id: "a1", color: "red", value: "5" }],
+    [{ id: "b1", color: "blue", value: "2" }],
+    [{ id: "c1", color: "green", value: "3" }],
+  ];
+  ab.state.handSizes = [1, 1, 1];
+  ab.state.unoCalled = [true, true, true];
+  ab.state.currentPlayer = 0;
+  ab = act(ab, "a", { id: ab.id, revision: ab.revision, action: "leave" });
+  a.equal(ab.state.winner, null);
+  a.equal(ab.state.currentPlayer, 1);
+  a.equal(ab.state.hands[0].length, 1);
 });

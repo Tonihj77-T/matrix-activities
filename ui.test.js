@@ -381,11 +381,20 @@ test(
     assert.equal(await page.locator(".uno-direction-pill").count(), 1);
     assert.ok((await page.locator(".uno-hand .uno-card").count()) >= 7);
 
-    // Toggle language in-place and confirm English labels appear without reload
+    // Toggle language in-place and confirm persistence across reload
     await page.locator("#lang").click();
+    await page.getByText(/Your hand/).waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("lang")), "en");
+    assert.equal(
+      await page.evaluate(() => document.documentElement.lang),
+      "en",
+    );
+    await page.reload();
+    await page.locator(".uno-table").waitFor();
     await page.getByText(/Your hand/).waitFor();
     await page.locator("#lang").click();
     await page.getByText(/Deine Hand/).waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("lang")), "de");
 
     // Perform a legal move via the real UNO UI when it's Alice's turn
     if (uno.state.currentPlayer === 0) {

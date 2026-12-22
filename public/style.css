@@ -2351,11 +2351,11 @@ button.pile-draw-btn.uno-card.uno-back.is-actionable:hover:not(:disabled) {
 }
 
 .uno-oval {
-  width: 82%;
-  height: 78%;
+  width: 64%;
+  height: 56%;
   border-radius: 50%;
   background: #fffdf9;
-  transform: rotate(-18deg);
+  transform: rotate(-16deg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2363,34 +2363,34 @@ button.pile-draw-btn.uno-card.uno-back.is-actionable:hover:not(:disabled) {
 }
 
 .uno-center {
-  transform: rotate(18deg);
+  transform: rotate(16deg);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .uno-num {
-  font-size: clamp(1.45rem, 3.6vw, 2rem);
+  font-size: clamp(1.15rem, 3vw, 1.75rem);
   font-weight: 900;
   line-height: 1;
   letter-spacing: -0.04em;
 }
 
 .uno-center-svg {
-  width: clamp(32px, 7.2vw, 42px);
-  height: clamp(32px, 7.2vw, 42px);
+  width: clamp(24px, 5.6vw, 34px);
+  height: clamp(24px, 5.6vw, 34px);
   display: block;
 }
 
 .uno-corner {
   position: absolute;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
   line-height: 1;
   color: #ffffff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
 }
 
 .uno-card.uno-yellow .uno-corner {
@@ -2399,24 +2399,30 @@ button.pile-draw-btn.uno-card.uno-back.is-actionable:hover:not(:disabled) {
 }
 
 .uno-corner-top {
-  top: 4px;
-  left: 5px;
+  top: 3px;
+  left: 4px;
 }
 
 .uno-corner-bot {
-  bottom: 4px;
-  right: 5px;
+  bottom: 3px;
+  right: 4px;
   transform: rotate(180deg);
 }
 
 .uno-corner-text {
-  font-size: clamp(0.68rem, 1.8vw, 0.82rem);
+  font-size: clamp(0.62rem, 1.6vw, 0.78rem);
   font-weight: 900;
 }
 
 .uno-mini-glyph {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.45));
+}
+
+.uno-card.uno-yellow .uno-mini-glyph {
+  filter: none;
 }
 
 button.uno-card.is-playable {
@@ -2462,7 +2468,8 @@ button.uno-card.is-playable.uno-wild:hover:not(:disabled) {
   transform: translateY(-7px);
 }
 
-button.uno-card.is-chosen {
+button.uno-card.is-chosen,
+button.uno-card.is-chosen:hover:not(:disabled) {
   transform: translateY(-8px);
   box-shadow:
     0 0 0 3px #f4c753,
@@ -2480,57 +2487,62 @@ button.uno-card.is-dimmed {
 
 /* Compact Matrix widget-mode vertical density */
 body.widget-mode header {
-  padding-bottom: 8px;
-  margin-bottom: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
 }
 
 body.widget-mode .context-bar {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 body.widget-mode .table-header {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 body.widget-mode .seats-strip {
-  margin-bottom: 8px;
-  gap: 6px;
+  margin-bottom: 6px;
+  gap: 5px;
 }
 
 body.widget-mode .seat-chip {
-  padding: 4px 9px;
-  font-size: 0.82rem;
+  padding: 3px 8px;
+  font-size: 0.8rem;
 }
 
 body.widget-mode .turn-banner {
-  padding: 7px 11px;
-  margin-bottom: 10px;
-  font-size: 0.9rem;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  font-size: 0.88rem;
 }
 
 body.widget-mode .board-frame {
-  width: min(100%, 420px);
+  width: min(100%, 420px, max(220px, calc(100dvh - 210px)));
 }
 
 body.widget-mode .c4-frame,
 body.widget-mode .c4-base,
 body.widget-mode .c4-preview-row {
-  width: min(100%, 410px);
+  width: min(100%, 410px, max(220px, calc(100dvh - 210px)));
 }
 
 body.widget-mode .card-table {
-  gap: 11px;
-  padding: 12px;
+  gap: 9px;
+  padding: 10px;
 }
 
 body.widget-mode .card-center-area {
-  padding: 4px 0;
-  gap: 14px;
+  padding: 2px 0;
+  gap: 12px;
+}
+
+body.widget-mode .hand-section {
+  gap: 6px;
+  padding-top: 8px;
 }
 
 body.widget-mode .playing-card,
 body.widget-mode .uno-card {
-  width: clamp(54px, 12vw, 70px);
+  width: clamp(54px, 11.5vw, 68px);
 }
 
 /* Mobile refinements */

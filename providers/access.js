@@ -111,12 +111,13 @@ module.exports = function protect(provider, config) {
       path: req.url,
       headers,
     });
-    if (!upgrade) out.setTimeout(15000, () => out.destroy());
+    if (!upgrade) out.setTimeout(65000, () => out.destroy());
     seat.connections.add(out);
     res.once("close", () => {
       seat.connections.delete(out);
       out.destroy();
     });
+    res.on("error", () => out.destroy());
     req.on("error", () => out.destroy());
     out.on("error", () => res.destroy());
     out.on("response", (incoming) => {
@@ -182,9 +183,10 @@ module.exports = function protect(provider, config) {
           incoming.off("data", prefix);
           incoming.off("end", flush);
           flush();
-          incoming.pipe(res);
+          if (!res.destroyed) incoming.pipe(res);
         }
         function flush() {
+          if (res.destroyed) return;
           const body = Buffer.concat(first);
           const preamble =
             body.toString("latin1", 0, 256).match(/^\s*<!DOCTYPE html>/i)?.[0]
@@ -202,7 +204,6 @@ module.exports = function protect(provider, config) {
       incoming.pipe(res);
     });
     out.on("upgrade", (response, peer, initial) => {
-      out.setTimeout(0);
       if (!upgrade || res.destroyed || authorized(req) !== seat) {
         peer.destroy();
         res.destroy();

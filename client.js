@@ -47,19 +47,22 @@ document.documentElement.lang = de ? "de" : "en";
 $("#lang").onclick = () => {
   de = !de;
   T = (a, b) => (de ? a : b);
-  prefs.setItem("lang", de ? "en" : "de");
+  prefs.setItem("lang", de ? "de" : "en");
   $("#lang").textContent = de ? "EN" : "DE";
   document.documentElement.lang = de ? "de" : "en";
   if (prefs.memory || params.has("lang")) {
     const url = new URL(location.href);
-    url.searchParams.set("lang", de ? "en" : "de");
+    url.searchParams.set("lang", de ? "de" : "en");
     history.replaceState(null, "", url.pathname + url.search + url.hash);
   }
-  notice.textContent = "";
+  notice.textContent = noticePair ? T(noticePair[0], noticePair[1]) : "";
   last = "";
   if (current) {
     updateCallPane();
-    draw();
+    updateExternalStageCopy();
+    withSearchRestore(draw);
+  } else if (pendingChallenge) {
+    renderChallenge();
   } else {
     login();
   }
@@ -76,8 +79,10 @@ let token = sessions.getItem(store),
   pendingSuitCard = null,
   pendingUno = false,
   pendingConfirm = null,
+  pendingChallenge = null,
   pendingHandoff = null,
   handoffTimer = null,
+  noticePair = null,
   rulesOpen = false,
   busy = false,
   polling = false,
@@ -89,12 +94,50 @@ let token = sessions.getItem(store),
   categoryFilter = "all",
   catalogSearch = "",
   flipOverrides = new Map(),
-  mountedExternal = { tableId: null, url: null, embeddable: false },
+  mountedExternal = {
+    tableId: null,
+    url: null,
+    embeddable: false,
+    failed: false,
+  },
+  failedExternalTableId = null,
   pendingExternalTableId = null,
   externalReqId = 0,
   mountedCallUrl = null,
   callVisible = callModeParam || Boolean(requestedCallUrl),
   callLayout = VALID_LAYOUTS.has(savedLayout) ? savedLayout : "split";
+
+function setNotice(deText, enText) {
+  if (deText === null || deText === undefined || deText === "") {
+    noticePair = null;
+    notice.textContent = "";
+    return;
+  }
+  noticePair = [deText, enText ?? deText];
+  notice.textContent = T(noticePair[0], noticePair[1]);
+}
+
+function withSearchRestore(renderFn) {
+  const activeEl = document.activeElement;
+  const restoreSearch = activeEl?.classList?.contains("catalog-search")
+    ? {
+        start: activeEl.selectionStart,
+        end: activeEl.selectionEnd,
+      }
+    : null;
+  renderFn();
+  if (restoreSearch) {
+    const box = root.querySelector(".catalog-search");
+    if (box) {
+      box.focus();
+      try {
+        box.setSelectionRange(restoreSearch.start, restoreSearch.end);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
 
 function el(tag, text, parent = root, cls = "") {
   const e = document.createElement(tag);
@@ -114,62 +157,59 @@ function btn(label, fn, p = root, cls = "") {
 async function run(fn) {
   if (busy) return false;
   busy = true;
-  notice.textContent = "";
+  setNotice("");
   try {
     await fn();
     return true;
   } catch (e) {
-    notice.textContent =
-      (e.code === "occupied" &&
-        T(
-          "Dieser Spielserver wird gerade in einem anderen Raum genutzt. Bitte später erneut versuchen.",
-          "This game server is currently busy in another room. Try again later.",
-        )) ||
-      (e.code === "challenge_missing" &&
-        T(
-          "Bestätigungsbefehl im Raum noch nicht gefunden. Bitte erneut prüfen.",
-          "Confirmation command not found in room yet. Please try again.",
-        )) ||
+    const pair = (e.code === "occupied" && [
+      "Dieser Spielserver wird gerade in einem anderen Raum genutzt. Bitte später erneut versuchen.",
+      "This game server is currently busy in another room. Try again later.",
+    ]) ||
+      (e.code === "challenge_missing" && [
+        "Bestätigungsbefehl im Raum noch nicht gefunden. Bitte erneut prüfen.",
+        "Confirmation command not found in room yet. Please try again.",
+      ]) ||
       {
-        401: T(
+        401: [
           "Anmeldung abgelaufen oder ungültig.",
           "Expired or invalid sign-in.",
-        ),
-        403: T(
+        ],
+        403: [
           "Zugriff verweigert. Mitgliedschaft und Bot prüfen.",
           "Access denied. Check membership and bot.",
-        ),
-        409: T(
+        ],
+        409: [
           "Noch nicht bestätigt oder Tisch geändert. Erneut versuchen.",
           "Pending confirmation or table changed. Retry.",
-        ),
-        412: T(
+        ],
+        412: [
           "Verschlüsselter Raum. Bitte im Widget anmelden.",
           "Encrypted room. Sign in via widget.",
-        ),
-        413: T("Anfrage zu groß.", "Request too large."),
-        422: T(
+        ],
+        413: ["Anfrage zu groß.", "Request too large."],
+        422: [
           "Aktion nicht möglich. Rechte und Raumeinstellungen prüfen.",
           "Action unavailable. Check permissions and room settings.",
-        ),
-        429: T(
+        ],
+        429: [
           "Zu viele Anfragen. Kurz warten.",
           "Too many requests. Please wait.",
-        ),
-        400: T("Ungültiger Zug.", "Invalid move."),
-        502: T(
+        ],
+        400: ["Ungültiger Zug.", "Invalid move."],
+        502: [
           "Externer Spiele-Provider nicht erreichbar.",
           "External game provider unreachable.",
-        ),
-        503: T(
+        ],
+        503: [
           "Dienst vorübergehend nicht verfügbar.",
           "Service temporarily unavailable.",
-        ),
-      }[e.status] ||
-      T(
+        ],
+      }[e.status] || [
         "Verbindung fehlgeschlagen. Matrix und Netzwerk prüfen.",
         "Connection failed. Check Matrix and network.",
-      );
+      ];
+    setNotice(pair[0], pair[1]);
     if (token && (e.status === 401 || (e.status === 403 && e.auth))) reset();
     else if (
       token &&
@@ -218,9 +258,52 @@ async function api(action, data = {}) {
 function clearExternalStage() {
   externalReqId++;
   pendingExternalTableId = null;
-  mountedExternal = { tableId: null, url: null, embeddable: false };
+  failedExternalTableId = null;
+  mountedExternal = {
+    tableId: null,
+    url: null,
+    embeddable: false,
+    failed: false,
+  };
   externalStage.replaceChildren();
   externalStage.hidden = true;
+}
+
+function updateExternalStageCopy() {
+  if (externalStage.hidden) return;
+  const barLabel = externalStage.querySelector(".external-stage-bar > span");
+  if (barLabel) {
+    barLabel.textContent = T(
+      "Externe Aktivität läuft",
+      "External activity running",
+    );
+  }
+  const openEl = externalStage.querySelector("[data-ext-role='open']");
+  if (openEl) {
+    openEl.textContent = T("In neuem Tab öffnen", "Open in new tab");
+  }
+  const fsEl = externalStage.querySelector("[data-ext-role='fs']");
+  if (fsEl) {
+    fsEl.textContent = T("Vollbild", "Fullscreen");
+  }
+  const tabHint = externalStage.querySelector("[data-ext-role='tab-hint']");
+  if (tabHint) {
+    tabHint.textContent = T(
+      "Dieser Provider öffnet sich in einem eigenen Browser-Tab. Dein Anruf bleibt hier aktiv.",
+      "This provider opens in its own browser tab. Your call stays active here.",
+    );
+  }
+  const errMsg = externalStage.querySelector(".external-error > p");
+  if (errMsg) {
+    errMsg.textContent = T(
+      "Start-Link konnte nicht abgerufen werden.",
+      "Could not fetch activity launch link.",
+    );
+  }
+  const retryBtn = externalStage.querySelector(".external-error > button");
+  if (retryBtn) {
+    retryBtn.textContent = T("Erneut versuchen", "Retry");
+  }
 }
 
 function resolveTrustedCallUrl() {
@@ -313,6 +396,15 @@ function updateCallPane() {
       iframe.referrerPolicy = "no-referrer";
       iframe.title = "Matrix Call";
       callPane.append(iframe);
+    } else {
+      const barLabel = callPane.querySelector(".call-pane-bar > span");
+      if (barLabel) {
+        barLabel.textContent = T("Matrix-Anruf (aktiv)", "Matrix Call (live)");
+      }
+      const pop = callPane.querySelector(".call-pane-bar > a");
+      if (pop) {
+        pop.textContent = T("Neuer Tab", "New tab");
+      }
     }
   } else {
     document.body.classList.remove("has-call");
@@ -321,18 +413,25 @@ function updateCallPane() {
   }
 }
 
-async function ensureExternalStage(t) {
+async function ensureExternalStage(t, { retry = false } = {}) {
   if (!t?.remote?.started || !t.remote.canLaunch) {
     clearExternalStage();
     return;
   }
   if (mountedExternal.tableId === t.id && mountedExternal.url) {
     externalStage.hidden = false;
+    updateExternalStageCopy();
+    return;
+  }
+  if (!retry && failedExternalTableId === t.id) {
+    externalStage.hidden = false;
+    updateExternalStageCopy();
     return;
   }
   if (pendingExternalTableId === t.id) return;
   const reqId = ++externalReqId;
   pendingExternalTableId = t.id;
+  failedExternalTableId = null;
   try {
     const launch = await api("launch", { id: t.id });
     if (reqId !== externalReqId || inLobby || activeTableId !== t.id) return;
@@ -343,8 +442,10 @@ async function ensureExternalStage(t) {
       tableId: t.id,
       url: parsedUrl.href,
       embeddable: Boolean(launch.embeddable),
+      failed: false,
     };
     pendingExternalTableId = null;
+    failedExternalTableId = null;
     externalStage.replaceChildren();
     externalStage.hidden = false;
     const bar = el("div", "", externalStage, "external-stage-bar");
@@ -356,6 +457,7 @@ async function ensureExternalStage(t) {
       actions,
       "compact primary",
     );
+    openLink.dataset.extRole = "open";
     openLink.href = parsedUrl.href;
     openLink.target = "_blank";
     openLink.rel = "noopener";
@@ -363,7 +465,7 @@ async function ensureExternalStage(t) {
       // A one-use launch URL may already have been consumed by the iframe.
       openLink.removeAttribute("href");
       openLink.remove();
-      btn(
+      const openBtn = btn(
         T("In neuem Tab öffnen", "Open in new tab"),
         async () => {
           const tab = window.open("about:blank", "_blank");
@@ -386,6 +488,7 @@ async function ensureExternalStage(t) {
         actions,
         "compact primary",
       );
+      openBtn.dataset.extRole = "open";
     }
     if (launch.embeddable) {
       const iframe = document.createElement("iframe");
@@ -402,10 +505,11 @@ async function ensureExternalStage(t) {
         "compact",
       );
       fsBtn.type = "button";
+      fsBtn.dataset.extRole = "fs";
       fsBtn.onclick = () => iframe.requestFullscreen?.().catch(() => null);
       externalStage.append(iframe);
     } else {
-      el(
+      const tabHint = el(
         "p",
         T(
           "Dieser Provider öffnet sich in einem eigenen Browser-Tab. Dein Anruf bleibt hier aktiv.",
@@ -413,11 +517,26 @@ async function ensureExternalStage(t) {
         ),
         externalStage,
       );
+      tabHint.dataset.extRole = "tab-hint";
     }
-  } catch {
+  } catch (e) {
     if (reqId !== externalReqId) return;
     pendingExternalTableId = null;
-    mountedExternal = { tableId: null, url: null, embeddable: false };
+    if (token && (e.status === 401 || (e.status === 403 && e.auth))) {
+      setNotice(
+        "Anmeldung abgelaufen oder ungültig.",
+        "Expired or invalid sign-in.",
+      );
+      reset();
+      return;
+    }
+    failedExternalTableId = t.id;
+    mountedExternal = {
+      tableId: t.id,
+      url: null,
+      embeddable: false,
+      failed: true,
+    };
     externalStage.replaceChildren();
     externalStage.hidden = false;
     const errBox = el("div", "", externalStage, "external-error");
@@ -436,8 +555,8 @@ async function ensureExternalStage(t) {
       "compact primary",
     );
     retry.type = "button";
-    retry.onclick = () => ensureExternalStage(t);
-    notice.textContent = T(
+    retry.onclick = () => ensureExternalStage(t, { retry: true });
+    setNotice(
       "Start-Link konnte nicht abgerufen werden.",
       "Could not fetch activity launch link.",
     );
@@ -457,6 +576,7 @@ function reset() {
   pendingSuitCard = null;
   pendingUno = false;
   pendingConfirm = null;
+  pendingChallenge = null;
   pendingHandoff = null;
   if (handoffTimer) {
     clearTimeout(handoffTimer);
@@ -472,11 +592,48 @@ function reset() {
 
 async function enter(data) {
   token = data.token;
+  pendingChallenge = null;
   sessions.setItem(store, token);
   await sync();
 }
 
+function renderChallenge() {
+  if (!pendingChallenge) return login();
+  document.title = "Matrix Activities";
+  root.replaceChildren();
+  const confirmCard = el("div", "", root, "auth-card");
+  el("h1", T("Im Raum bestätigen", "Confirm in room"), confirmCard);
+  el(
+    "p",
+    T(
+      "Sende diesen Befehl innerhalb von zwei Minuten in den angegebenen Raum. Bestätige nur eigene Anfragen.",
+      "Send this command in the room within two minutes. Only confirm your own requests.",
+    ),
+    confirmCard,
+  );
+  el("p", pendingChallenge.room, confirmCard, "auth-room");
+  el("code", pendingChallenge.command, confirmCard, "auth-code");
+  const actions = el("div", "", confirmCard, "auth-actions");
+  btn(
+    T("Gesendet, anmelden", "Sent, sign in"),
+    async () => enter(await api("confirm", { proof: pendingChallenge.proof })),
+    actions,
+    "primary",
+  );
+  btn(
+    T("Zurück", "Back"),
+    () => {
+      pendingChallenge = null;
+      login();
+    },
+    actions,
+    "ghost-btn",
+  );
+}
+
 function login() {
+  pendingChallenge = null;
+  document.title = "Matrix Activities";
   root.replaceChildren();
   const card = el("div", "", root, "auth-card");
   el("h1", T("Gemeinsam spielen", "Play together"), card);
@@ -530,27 +687,8 @@ function login() {
         room: roomTrimmed,
         user: u.value.trim(),
       });
-      root.replaceChildren();
-      const confirmCard = el("div", "", root, "auth-card");
-      el("h1", T("Im Raum bestätigen", "Confirm in room"), confirmCard);
-      el(
-        "p",
-        T(
-          "Sende diesen Befehl innerhalb von zwei Minuten in den angegebenen Raum. Bestätige nur eigene Anfragen.",
-          "Send this command in the room within two minutes. Only confirm your own requests.",
-        ),
-        confirmCard,
-      );
-      el("p", roomTrimmed, confirmCard, "auth-room");
-      el("code", command, confirmCard, "auth-code");
-      const actions = el("div", "", confirmCard, "auth-actions");
-      btn(
-        T("Gesendet, anmelden", "Sent, sign in"),
-        async () => enter(await api("confirm", { proof })),
-        actions,
-        "primary",
-      );
-      btn(T("Zurück", "Back"), login, actions, "ghost-btn");
+      pendingChallenge = { room: roomTrimmed, command, proof };
+      renderChallenge();
     },
     submitRow,
     widget ? "" : "primary",
@@ -658,28 +796,12 @@ async function sync(
       rulesOpen = false;
     }
     // Preserve search box focus & cursor when a background poll updates the lobby
-    const activeEl = document.activeElement;
-    const restoreSearch = activeEl?.classList?.contains("catalog-search")
-      ? {
-          start: activeEl.selectionStart,
-          end: activeEl.selectionEnd,
-        }
-      : null;
     current = result;
     last = key;
-    updateCallPane();
-    draw();
-    if (restoreSearch) {
-      const box = root.querySelector(".catalog-search");
-      if (box) {
-        box.focus();
-        try {
-          box.setSelectionRange(restoreSearch.start, restoreSearch.end);
-        } catch {
-          // ignore
-        }
-      }
-    }
+    withSearchRestore(() => {
+      updateCallPane();
+      draw();
+    });
   }
 }
 
@@ -1090,28 +1212,25 @@ function draw() {
           () =>
             askConfirm(
               "announce",
-              T(
+              [
                 "Der Bot veröffentlicht Spielname und Raumlink im Matrix-Raum.",
                 "The bot will post the game title and room link in this Matrix room.",
-              ),
-              T("Jetzt senden", "Send now"),
+              ],
+              ["Jetzt senden", "Send now"],
               false,
               async () => {
                 try {
                   await api("announce", { id: t.id, revision: t.revision });
                   await sync();
-                  notice.textContent = T(
-                    "Ankündigung gesendet.",
-                    "Announcement sent.",
-                  );
+                  setNotice("Ankündigung gesendet.", "Announcement sent.");
                 } catch (e) {
                   if (e.status === 412)
-                    notice.textContent = T(
+                    setNotice(
                       "Keine Ankündigungen in verschlüsselten Räumen.",
                       "Announcements are disabled in encrypted rooms.",
                     );
                   else if (e.status === 422)
-                    notice.textContent = T(
+                    setNotice(
                       "Du und der Bot brauchen Schreibrechte.",
                       "You and the bot need permission to send messages.",
                     );
@@ -1130,7 +1249,7 @@ function draw() {
             try {
               if (navigator.clipboard?.writeText) {
                 await navigator.clipboard.writeText(link.href);
-                notice.textContent = T("Link kopiert", "Link copied");
+                setNotice("Link kopiert", "Link copied");
                 return;
               }
             } catch {
@@ -1149,9 +1268,8 @@ function draw() {
               ok = false;
             }
             ta.remove();
-            notice.textContent = ok
-              ? T("Link kopiert", "Link copied")
-              : T("Raumlink: ", "Room link: ") + link.href;
+            if (ok) setNotice("Link kopiert", "Link copied");
+            else setNotice("Raumlink: " + link.href, "Room link: " + link.href);
           },
           waitActions,
         );
@@ -1251,11 +1369,16 @@ function draw() {
     if (pendingConfirm) {
       const bar = el("div", "", root, "confirm-bar");
       bar.setAttribute("role", "alertdialog");
-      el("span", pendingConfirm.message, bar, "confirm-msg");
+      el(
+        "span",
+        T(pendingConfirm.message[0], pendingConfirm.message[1]),
+        bar,
+        "confirm-msg",
+      );
       const actions = el("div", "", bar, "btn-group");
       const handler = pendingConfirm.onConfirm;
       btn(
-        pendingConfirm.confirmLabel,
+        T(pendingConfirm.confirmLabel[0], pendingConfirm.confirmLabel[1]),
         async () => {
           pendingConfirm = null;
           draw();
@@ -1285,20 +1408,16 @@ function draw() {
           const isTwoPlayerLive =
             kind === "local" && s && s.winner === null && activeCount === 2;
           const msg = isTwoPlayerLive
-            ? T(
+            ? [
                 "Wenn du verlässt, gewinnt die Gegenseite durch Aufgabe.",
                 "Leaving forfeits the match to your opponent.",
-              )
-            : T(
+              ]
+            : [
                 "Tisch verlassen? Andere Teilnehmer können weiterspielen.",
                 "Leave this table? Other participants can continue playing.",
-              );
-          askConfirm(
-            "leave",
-            msg,
-            T("Jetzt verlassen", "Leave now"),
-            true,
-            () => sync("leave"),
+              ];
+          askConfirm("leave", msg, ["Jetzt verlassen", "Leave now"], true, () =>
+            sync("leave"),
           );
         },
         ctrlRow,
@@ -1312,11 +1431,11 @@ function draw() {
           if (!isLive) return sync("close");
           askConfirm(
             "close",
-            T(
+            [
               "Tisch für alle schließen? Laufende Partie wird beendet.",
               "Close table for everyone? The active game will end.",
-            ),
-            T("Tisch schließen", "Close table"),
+            ],
+            ["Tisch schließen", "Close table"],
             true,
             () => sync("close"),
           );

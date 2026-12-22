@@ -1031,10 +1031,10 @@ export function gameIconSvg(gameId, category = "board") {
       {
         cx: 23,
         cy: 18,
-        rx: 5.8,
+        rx: 6.2,
         ry: 8.6,
         fill: "#ffffff",
-        transform: "rotate(30 23 18)",
+        transform: "rotate(28 23 18)",
       },
       svg,
     );
@@ -1042,9 +1042,9 @@ export function gameIconSvg(gameId, category = "board") {
       "text",
       {
         x: 23,
-        y: 19.9,
+        y: 19.6,
         "text-anchor": "middle",
-        "font-size": 5.3,
+        "font-size": 4.6,
         fill: "#181c24",
         "font-weight": "900",
         "font-family": "system-ui, sans-serif",
@@ -1057,7 +1057,7 @@ export function gameIconSvg(gameId, category = "board") {
     svgEl(
       "rect",
       {
-        x: 6,
+        x: 7,
         y: 5,
         width: 22,
         height: 26,
@@ -1071,7 +1071,7 @@ export function gameIconSvg(gameId, category = "board") {
     svgEl(
       "path",
       {
-        d: "M11 23 L12.5 14 L16 18 L17 12 L18 18 L21.5 14 L23 23 Z",
+        d: "M12 23 L13.5 14 L17 18 L18 12 L19 18 L22.5 14 L24 23 Z",
         fill: "#c23b56",
       },
       svg,
