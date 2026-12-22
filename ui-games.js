@@ -181,6 +181,26 @@ export function shortName(mxid) {
   return mxid;
 }
 
+export function makeNameFormatter(mxids = []) {
+  const counts = new Map();
+  for (const id of new Set(mxids.filter((x) => typeof x === "string" && x))) {
+    const local = shortName(id);
+    counts.set(local, (counts.get(local) || 0) + 1);
+  }
+  return (mxid) => {
+    if (!mxid || typeof mxid !== "string") return "";
+    const local = shortName(mxid);
+    if (
+      (counts.get(local) || 0) > 1 &&
+      mxid.startsWith("@") &&
+      mxid.includes(":")
+    ) {
+      return local + " (" + mxid.slice(mxid.indexOf(":") + 1) + ")";
+    }
+    return local;
+  };
+}
+
 function renderRulesHint(gameId, parent, ctx) {
   const copy = RULES_COPY[gameId];
   if (!copy) return;
@@ -210,6 +230,7 @@ function renderScoreBar(scores, labels, classes, themeCls, parent) {
 }
 
 function renderOpponentsStrip(table, t, s, seat, ctx = {}) {
+  const formatName = ctx.nameOf || makeNameFormatter(t.players || []);
   const leftSet = new Set(t.left || []);
   const others = t.players
     .map((p, idx) => ({ p, idx }))
@@ -232,7 +253,7 @@ function renderOpponentsStrip(table, t, s, seat, ctx = {}) {
         (hasLeft ? " is-left" : "") +
         (hasUno ? " is-uno" : ""),
     );
-    const name = make("span", shortName(p), chip, "opp-name");
+    const name = make("span", formatName(p), chip, "opp-name");
     name.title = p;
     const fan = make("span", "", chip, "opp-cards");
     const fanCount = Math.min(5, Math.max(0, count));
@@ -432,6 +453,7 @@ function renderShedding(ctx) {
 
 function renderPairs(ctx) {
   const { container, s, t, seat, turn, T, de, onMove } = ctx;
+  const formatName = ctx.nameOf || makeNameFormatter(t.players || []);
   const suitNames = de ? SUIT_NAMES.de : SUIT_NAMES.en;
   const table = make("div", "", container, "card-table");
 
@@ -439,7 +461,7 @@ function renderPairs(ctx) {
 
   // Draw from opponent fan when it's your turn
   if (turn && s.target >= 0 && s.handSizes?.[s.target] > 0) {
-    const targetName = shortName(t.players[s.target]);
+    const targetName = formatName(t.players[s.target]);
     const drawZone = make("div", "", table, "oldmaid-draw-zone");
     make(
       "strong",
@@ -496,6 +518,7 @@ function renderPairs(ctx) {
 
 function renderConnect4(ctx) {
   const { container, s, t, turn, T, onMove } = ctx;
+  const formatName = ctx.nameOf || makeNameFormatter(t.players || []);
   const rows = s.board.length;
   const cols = s.board[0].length;
   const legalCols = new Set(s.legalMoves || []);
@@ -553,7 +576,7 @@ function renderConnect4(ctx) {
         "aria-label",
         String.fromCharCode(97 + col) +
           (rows - row) +
-          (v === null ? "" : " " + shortName(t.players[v])),
+          (v === null ? "" : " " + formatName(t.players[v])),
       );
       const hole = make("span", "", cell, "c4-hole");
       if (v !== null) {
@@ -591,6 +614,7 @@ function renderChessLike(ctx) {
     de,
     onMove,
   } = ctx;
+  const formatName = ctx.nameOf || makeNameFormatter(t.players || []);
 
   const rows = s.board.length;
   const cols = s.board[0].length;
@@ -618,7 +642,7 @@ function renderChessLike(ctx) {
   if (isCheckers && s.scores) {
     renderScoreBar(
       s.scores,
-      [shortName(t.players[0]), shortName(t.players[1])],
+      [formatName(t.players[0]), formatName(t.players[1])],
       ["dot-checker-0", "dot-checker-1"],
       "score-checkers",
       stage,
@@ -796,7 +820,7 @@ function renderChessLike(ctx) {
       }
 
       const coordLabel = String.fromCharCode(97 + col) + (rows - row);
-      const ownerName = v ? shortName(t.players[v.side]) : "";
+      const ownerName = v ? formatName(t.players[v.side]) : "";
       const states = [];
       if (isSelected) states.push(T("ausgewählt", "selected"));
       if (legal) states.push(v ? T("schlagen", "capture") : T("Zug", "move"));
@@ -839,6 +863,7 @@ function renderChessLike(ctx) {
 
 function renderGridGame(ctx) {
   const { container, gameId, s, t, turn, T, onMove } = ctx;
+  const formatName = ctx.nameOf || makeNameFormatter(t.players || []);
   const rows = s.board.length;
   const cols = s.board[0].length;
   const isReversi = gameId === "reversi";
@@ -867,7 +892,7 @@ function renderGridGame(ctx) {
   if (isReversi && s.scores) {
     renderScoreBar(
       s.scores,
-      [shortName(t.players[0]), shortName(t.players[1])],
+      [formatName(t.players[0]), formatName(t.players[1])],
       ["dot-reversi-0", "dot-reversi-1"],
       "score-reversi",
       stage,
@@ -923,7 +948,7 @@ function renderGridGame(ctx) {
         "aria-label",
         String.fromCharCode(97 + col) +
           (rows - row) +
-          (v === null ? "" : " " + shortName(t.players[v])),
+          (v === null ? "" : " " + formatName(t.players[v])),
       );
 
       if (v !== null) {
@@ -959,11 +984,11 @@ function formatUnoCardName(card, colorNames, valNames) {
   );
 }
 
-function unoEventText(ev, t, T, de) {
+function unoEventText(ev, t, T, de, formatName = shortName) {
   if (!ev || !ev.type) return "";
   const colorNames = de ? UNO_COLORS.de : UNO_COLORS.en;
   const valNames = de ? UNO_VALUES.de : UNO_VALUES.en;
-  const nameOf = (idx) => shortName(t.players[idx] || "");
+  const nameOf = (idx) => formatName(t.players[idx] || "");
   const card = formatUnoCardName(ev.card, colorNames, valNames);
   const col = ev.color ? colorNames[ev.color] || ev.color : "";
   const unoTag = ev.uno ? " · UNO!" : "";
@@ -1122,6 +1147,16 @@ function unoEventText(ev, t, T, de) {
           ? " (+" + ev.count + T(" Strafkarten)", " penalty cards)")
           : "!")
       );
+    case "win-empty":
+      return ev.draw
+        ? T(
+            "Stapel leer – Runde endet unentschieden nach Punkten.",
+            "Deck empty — round ends in a draw on points.",
+          )
+        : T(
+            "Stapel leer – " + nameOf(ev.actor) + " gewinnt nach Punkten!",
+            "Deck empty — " + nameOf(ev.actor) + " wins on lowest points!",
+          );
     default:
       return "";
   }
@@ -1142,29 +1177,36 @@ function renderUno(ctx) {
     pendingUno,
     setPendingUno,
   } = ctx;
+  const formatName = ctx.nameOf || makeNameFormatter(t.players || []);
   const colorNames = de ? UNO_COLORS.de : UNO_COLORS.en;
   const valNames = de ? UNO_VALUES.de : UNO_VALUES.en;
   const legal = s.legalActions || {};
+  const leftSet = new Set(t.left || []);
   const table = make("div", "", container, "card-table uno-table");
 
   renderOpponentsStrip(table, t, s, seat, ctx);
 
   // Live public action feed
-  const evText = unoEventText(s.lastEvent, t, T, de);
+  const evText = unoEventText(s.lastEvent, t, T, de, formatName);
   if (evText) {
     const evBar = make("div", evText, table, "uno-event-bar");
     evBar.setAttribute("role", "status");
   }
 
   // Round score summary when finished
-  if (s.winner !== null && !s.forfeit && typeof s.winPoints === "number") {
+  if (
+    s.winner !== null &&
+    s.winner >= 0 &&
+    !s.forfeit &&
+    typeof s.winPoints === "number"
+  ) {
     const breakdown = Array.isArray(s.scores)
       ? " (" +
         t.players
           .map((p, idx) =>
             idx === s.winner
               ? null
-              : shortName(p) + ": " + (s.scores[idx] ?? 0),
+              : formatName(p) + ": " + (s.scores[idx] ?? 0),
           )
           .filter(Boolean)
           .join(", ") +
@@ -1173,7 +1215,7 @@ function renderUno(ctx) {
     make(
       "div",
       T("Rundenwertung: ", "Round score: ") +
-        shortName(t.players[s.winner]) +
+        formatName(t.players[s.winner]) +
         " +" +
         s.winPoints +
         T(" Punkte", " points") +
@@ -1251,16 +1293,24 @@ function renderUno(ctx) {
   );
 
   // Catch missed UNO (allowed out of turn!) or late self-call
+  const vulnPlayer =
+    s.unoVulnerable !== null &&
+    s.unoVulnerable >= 0 &&
+    s.unoVulnerable < t.players.length
+      ? t.players[s.unoVulnerable]
+      : null;
   const canCatchAnytime = Boolean(
     s.winner === null &&
     seat >= 0 &&
-    !(t.left || []).includes(t.players[seat]) &&
+    !leftSet.has(t.players[seat]) &&
+    vulnPlayer &&
+    !leftSet.has(vulnPlayer) &&
     legal.canCatchUno,
   );
   if (canCatchAnytime || (turn && legal.canCallUno)) {
     const unoActionBar = make("div", "", table, "uno-alert-actions");
     if (canCatchAnytime) {
-      const targetName = shortName(t.players[s.unoVulnerable]);
+      const targetName = formatName(vulnPlayer);
       const catchBtn = make(
         "button",
         T("UNO vergessen! ", "Catch missed UNO! ") + targetName + " (+2)",
@@ -1285,7 +1335,7 @@ function renderUno(ctx) {
   // Wild +4 challenge prompt
   if (turn && s.phase === "challenge-wild4" && s.pendingWild4) {
     const challenger = make("div", "", table, "uno-challenge-box");
-    const offender = shortName(t.players[s.pendingWild4.by]);
+    const offender = formatName(t.players[s.pendingWild4.by]);
     const prevCol = s.pendingWild4.prevColor
       ? colorNames[s.pendingWild4.prevColor]
       : "-";

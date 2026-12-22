@@ -71,6 +71,7 @@ function runtime(providers = local) {
     if (hostOf(t) === u) t.host = remaining[0].user;
 
     if (t.state.winner === null) {
+      if (t.state.unoVulnerable === i) t.state.unoVulnerable = null;
       if (remaining.length === 1) {
         t.state.winner = remaining[0].index;
         t.state.forfeit = true;

@@ -99,8 +99,7 @@ module.exports = function protect(provider, config) {
       ? [...seat.gameCookies]
           .map(([key, value]) => key + "=" + value)
           .join("; ")
-      : req.headers.cookie
-          .split(/;\s*/)
+      : (req.headers.cookie?.split(/;\s*/) || [])
           .filter((x) => !x.startsWith(cookie + "="))
           .join("; ");
     if (cookies) headers.cookie = cookies;
@@ -149,10 +148,13 @@ module.exports = function protect(provider, config) {
       delete h["x-frame-options"];
       if (seat.gameCookies && h["set-cookie"]) {
         for (const raw of h["set-cookie"]) {
-          const [name, value] = raw.split(";")[0].split("=");
+          const pair = raw.split(";")[0];
+          const eq = pair.indexOf("=");
+          if (eq < 1) continue;
+          const name = pair.slice(0, eq).trim();
+          const value = pair.slice(eq + 1).trim();
           if (
             ["usersession", "lobby-id"].includes(name) &&
-            typeof value === "string" &&
             /^[a-zA-Z0-9_-]+$/.test(value)
           )
             seat.gameCookies.set(name, value);
