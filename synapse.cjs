@@ -229,6 +229,25 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
     const call = process.env.RTC_QA
       ? await require("./rtc.cjs")({ browser, local, room, a, b })
       : null;
+    if (call) {
+      const { token } = await res.json();
+      const status = await fetch(base + "/api/v1/status", {
+        method: "POST",
+        headers: {
+          origin,
+          authorization: "Bearer " + token,
+          "content-type": "application/json",
+        },
+        body: "{}",
+      });
+      const { rtc } = await status.json();
+      assert.deepEqual(
+        [...rtc.participants].sort(),
+        [a.user_id, b.user_id].sort(),
+        "both call members via filtered sync",
+      );
+      console.log("Both live MatrixRTC memberships confirmed");
+    }
     if (!real) {
       await signIn(a, 700, true);
       console.log("Cross-origin Widget API passed");

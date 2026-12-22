@@ -880,21 +880,53 @@ function gateway(env, request = fetch, options = {}) {
   async function getRtcStatus(room) {
     const cached = rtcCache.get(room);
     if (cached && Date.now() - cached.time < 5000) return cached.data;
+    const data = readRtcStatus(room);
+    setBounded(rtcCache, room, { time: Date.now(), data });
+    return data;
+  }
+
+  async function readRtcStatus(room) {
+    const types = ["org.matrix.msc3401.call.member", "m.call.member"];
+    const filter = {
+      presence: { types: [] },
+      account_data: { types: [] },
+      room: {
+        rooms: [room],
+        ephemeral: { types: [] },
+        account_data: { types: [] },
+        state: { types },
+        timeline: { types, limit: 1 },
+      },
+      event_fields: [
+        "type",
+        "sender",
+        "state_key",
+        "origin_server_ts",
+        "content",
+      ],
+    };
+    const params = new URLSearchParams({
+      filter: JSON.stringify(filter),
+      set_presence: "offline",
+      full_state: "true",
+      timeout: "0",
+    });
     const empty = { active: false, participants: [], callCount: 0 };
     try {
-      const res = await request(roomUrl(room) + "/state", {
-        headers: { Authorization: "Bearer " + BOT_TOKEN },
-        redirect: "error",
-        signal: AbortSignal.timeout(4000),
-      });
+      const res = await request(
+        HOMESERVER + "/_matrix/client/v3/sync?" + params,
+        {
+          headers: { Authorization: "Bearer " + BOT_TOKEN },
+          redirect: "error",
+          signal: AbortSignal.timeout(4000),
+        },
+      );
       if (!res.ok) {
-        setBounded(rtcCache, room, { time: Date.now(), data: empty });
         return empty;
       }
       const len = Number(res.headers?.get?.("content-length") || 0);
       if (len > MAX_STATE_BYTES) {
         await res.body?.cancel?.().catch(() => null);
-        setBounded(rtcCache, room, { time: Date.now(), data: empty });
         return empty;
       }
       let text;
@@ -908,7 +940,6 @@ function gateway(env, request = fetch, options = {}) {
           total += value.byteLength;
           if (total > MAX_STATE_BYTES) {
             await reader.cancel().catch(() => null);
-            setBounded(rtcCache, room, { time: Date.now(), data: empty });
             return empty;
           }
           chunks.push(value);
@@ -916,22 +947,29 @@ function gateway(env, request = fetch, options = {}) {
         text = Buffer.concat(chunks, total).toString("utf8");
       } else {
         text = await res.text();
-        if (text.length > MAX_STATE_BYTES) {
-          setBounded(rtcCache, room, { time: Date.now(), data: empty });
+        if (Buffer.byteLength(text) > MAX_STATE_BYTES) {
           return empty;
         }
       }
-      const events = JSON.parse(text);
-      const participants = extractRtcParticipants(events);
-      const result = {
+      const joined = JSON.parse(text)?.rooms?.join?.[room];
+      if (!joined) return empty;
+      // Matrix state is the snapshot before the returned timeline. Later events
+      // replace earlier values, including an empty content object on leave.
+      const current = new Map();
+      for (const ev of [
+        ...(joined.state?.events ?? []),
+        ...(joined.timeline?.events ?? []),
+      ]) {
+        if (types.includes(ev?.type) && typeof ev.state_key === "string")
+          current.set(JSON.stringify([ev.type, ev.state_key]), ev);
+      }
+      const participants = extractRtcParticipants([...current.values()]);
+      return {
         active: participants.length > 0,
         participants,
         callCount: participants.length,
       };
-      setBounded(rtcCache, room, { time: Date.now(), data: result });
-      return result;
     } catch {
-      setBounded(rtcCache, room, { time: Date.now(), data: empty });
       return empty;
     }
   }

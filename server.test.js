@@ -371,8 +371,15 @@ test("remote seats are reconciled after a Matrix kick with no widget polling", a
 test("ROOMS=* and live MatrixRTC call state detection work end to end", async (t) => {
   const server = gateway({ ...env, ROOMS: "*" }, async (url) => {
     if (url.includes("userinfo")) return Response.json({ sub: alice });
-    if (url.endsWith("/state")) {
-      return Response.json([
+    if (url.includes("/sync?")) {
+      const params = new URL(url).searchParams;
+      const filter = JSON.parse(params.get("filter"));
+      a.deepEqual(filter.room.rooms, ["!any-new-room:local"]);
+      a.deepEqual(filter.room.state.types, [
+        "org.matrix.msc3401.call.member",
+        "m.call.member",
+      ]);
+      const events = [
         {
           type: "org.matrix.msc3401.call.member",
           sender: alice,
@@ -389,7 +396,26 @@ test("ROOMS=* and live MatrixRTC call state detection work end to end", async (t
             memberships: [{ expires_ts: Date.now() - 1000 }],
           },
         },
-      ]);
+      ];
+      return Response.json({
+        rooms: {
+          join: {
+            "!any-new-room:local": {
+              state: {
+                events: [
+                  ...events,
+                  { ...events[0], sender: bob, state_key: "_old" },
+                ],
+              },
+              timeline: {
+                events: [
+                  { ...events[0], sender: bob, state_key: "_old", content: {} },
+                ],
+              },
+            },
+          },
+        },
+      });
     }
     return Response.json({
       chunk: [alice, bot].map((u) => ({
@@ -470,8 +496,15 @@ test("MatrixRTC parser handles relative expires duration and rejects NaN", async
   const now = Date.now();
   const server = gateway({ ...env, ROOMS: "*" }, async (url) => {
     if (url.includes("userinfo")) return Response.json({ sub: alice });
-    if (url.endsWith("/state")) {
-      return Response.json([
+    if (url.includes("/sync?")) {
+      const params = new URL(url).searchParams;
+      const filter = JSON.parse(params.get("filter"));
+      a.deepEqual(filter.room.rooms, ["!rtc-rel:local"]);
+      a.deepEqual(filter.room.state.types, [
+        "org.matrix.msc3401.call.member",
+        "m.call.member",
+      ]);
+      const events = [
         {
           type: "org.matrix.msc3401.call.member",
           sender: alice,
@@ -500,7 +533,26 @@ test("MatrixRTC parser handles relative expires duration and rejects NaN", async
             memberships: [{ expires_ts: "not-a-number" }],
           },
         },
-      ]);
+      ];
+      return Response.json({
+        rooms: {
+          join: {
+            "!rtc-rel:local": {
+              state: {
+                events: [
+                  ...events,
+                  { ...events[0], sender: bob, state_key: "_old" },
+                ],
+              },
+              timeline: {
+                events: [
+                  { ...events[0], sender: bob, state_key: "_old", content: {} },
+                ],
+              },
+            },
+          },
+        },
+      });
     }
     return Response.json({
       chunk: [alice, bot].map((u) => ({
