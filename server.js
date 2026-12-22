@@ -115,6 +115,24 @@ function gateway(env, request = fetch, options = {}) {
   );
   const trustProxy = env.TRUST_PROXY === "true";
   const autoAcceptInvites = env.AUTO_ACCEPT_INVITES === "true";
+  const botServer = BOT_ID.slice(BOT_ID.indexOf(":") + 1).toLowerCase();
+  const inviteServers = (env.INVITE_SERVERS || botServer)
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  const isInviterAllowed = (sender) => {
+    if (typeof sender !== "string" || !sender.startsWith("@")) return false;
+    const colon = sender.indexOf(":");
+    if (colon < 2) return false;
+    const server = sender.slice(colon + 1).toLowerCase();
+    return inviteServers.some((pattern) =>
+      pattern === "*"
+        ? true
+        : pattern.startsWith("*.")
+          ? server.endsWith(pattern.slice(1))
+          : server === pattern,
+    );
+  };
 
   const frameSrcList = [
     "'self'",
@@ -870,11 +888,20 @@ function gateway(env, request = fetch, options = {}) {
         const invites = data?.rooms?.invite || {};
         for (const roomId of Object.keys(invites)) {
           if (!isRoomAllowed(roomId)) continue;
+          const inviteEvent = (
+            invites[roomId]?.invite_state?.events || []
+          ).find(
+            (e) =>
+              e?.type === "m.room.member" &&
+              e?.state_key === BOT_ID &&
+              e?.content?.membership === "invite",
+          );
+          const accept = isInviterAllowed(inviteEvent?.sender);
           await request(
             HOMESERVER +
               "/_matrix/client/v3/rooms/" +
               encodeURIComponent(roomId) +
-              "/join",
+              (accept ? "/join" : "/leave"),
             {
               method: "POST",
               headers: {

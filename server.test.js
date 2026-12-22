@@ -413,3 +413,55 @@ test("ROOMS=* and live MatrixRTC call state detection work end to end", async (t
   a.deepEqual(st.rtc.participants, [alice]);
   a.equal(st.rtc.callCount, 1);
 });
+
+test("auto-accept only joins invites from INVITE_SERVERS and declines the rest", async (t) => {
+  const calls = [];
+  const invite = (sender) => ({
+    invite_state: {
+      events: [
+        {
+          type: "m.room.member",
+          state_key: bot,
+          sender,
+          content: { membership: "invite" },
+        },
+      ],
+    },
+  });
+  const run = async (extra) => {
+    calls.length = 0;
+    const server = gateway(
+      { ...env, ROOMS: "*", AUTO_ACCEPT_INVITES: "true", ...extra },
+      async (url, opts) => {
+        if (url.includes("/sync")) {
+          return Response.json({
+            next_batch: "s1",
+            rooms: {
+              invite: {
+                "!own:local": invite(alice),
+                "!foreign:remote": invite(bob),
+                "!forged:local": invite("not-a-user"),
+              },
+            },
+          });
+        }
+        if (opts?.method === "POST") calls.push(url);
+        return Response.json({});
+      },
+    );
+    t.after(() => server.close());
+    for (let i = 0; i < 50 && calls.length < 3; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    return calls.map((u) => decodeURIComponent(u.split("/rooms/")[1])).sort();
+  };
+  a.deepEqual(await run({}), [
+    "!foreign:remote/leave",
+    "!forged:local/leave",
+    "!own:local/join",
+  ]);
+  a.deepEqual(await run({ INVITE_SERVERS: "local, remote" }), [
+    "!foreign:remote/join",
+    "!forged:local/leave",
+    "!own:local/join",
+  ]);
+});

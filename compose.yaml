@@ -25,6 +25,7 @@ services:
       CALL_ORIGINS: ${CALL_ORIGINS:-}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       AUTO_ACCEPT_INVITES: ${AUTO_ACCEPT_INVITES:-false}
+      INVITE_SERVERS: ${INVITE_SERVERS:-}
     expose: ["3000","3001","3002"]
     ports: ["127.0.0.1:13000:3000"]
     volumes: ["data:/data"]

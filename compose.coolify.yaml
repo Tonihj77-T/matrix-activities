@@ -15,6 +15,7 @@ services:
       ROOMS: ${ROOMS:-*}
       ROOM_NOTICES: ${ROOM_NOTICES:-true}
       AUTO_ACCEPT_INVITES: ${AUTO_ACCEPT_INVITES:-true}
+      INVITE_SERVERS: ${INVITE_SERVERS:-}
       MAX_TABLES_PER_ROOM: ${MAX_TABLES_PER_ROOM:-8}
       VTT_URL: ${VTT_URL:-https://vtt.tonihj77.de}
       VTT_UPSTREAM: http://vtt:8272

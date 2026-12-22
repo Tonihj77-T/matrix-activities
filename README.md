@@ -52,7 +52,9 @@ Den Spielserver ausschließlich über diesen Zugang bereitstellen. Alte Direktzu
 | `ORIGIN` | Externe HTTPS-Origin des Launchers, ohne Pfad oder abschließenden Schrägstrich |
 | `HOMESERVER` | Client-API-Origin des Bots |
 | `BOT_ID`, `BOT_TOKEN` | Vollständige Matrix-ID und Secret desselben Bot-Geräts |
-| `ROOMS` | Erlaubte interne Raum-IDs, durch Leerzeichen getrennt |
+| `ROOMS` | Erlaubte interne Raum-IDs, durch Leerzeichen getrennt. `*` erlaubt jeden Raum, in dem der Bot Mitglied ist (Zugriff wird weiterhin pro Anfrage über die Raummitgliedschaft geprüft) |
+| `AUTO_ACCEPT_INVITES` | Optional. Mit `true` nimmt der Bot Einladungen automatisch an, sodass neue Räume ohne manuellen Schritt eingerichtet werden (Standard `false`) |
+| `INVITE_SERVERS` | Optional. Homeserver, deren Benutzer den Bot einladen dürfen (Komma oder Leerzeichen, `*.domain.tld`, `*`). Standard ist der Server des Bots. Andere Einladungen werden abgelehnt |
 | `FRAMES` | Vertrauenswürdige HTTPS-Origins der einbettenden Clients (`vector://vector` optional für Element Desktop) |
 | `DISCOVERY` | Optional. `auto` (Standard) aktiviert sichere Matrix-Homeserver-Discovery (`.well-known/matrix/server`, DNS SRV, `:8448`) mit SSRF-Schutz. `static` beschränkt OpenID strikt auf `ISSUERS`. |
 | `ISSUERS` | Optional. JSON-Zuordnung von Servernamen zu festen HTTPS-Föderationsendpunkten (Vorrang vor Auto-Discovery) |
