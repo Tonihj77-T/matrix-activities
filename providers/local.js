@@ -112,7 +112,7 @@ function adapt(id, version, manifest, load) {
       }
       if (modules.get(game).handleMove(move, state, seat) !== null)
         return false;
-      if (state.messages) state.messages = [];
+      if (renderer !== "pairs" && state.messages) state.messages = [];
       return true;
     },
     onLeave(game, state, seat) {
@@ -123,58 +123,15 @@ function adapt(id, version, manifest, load) {
       const engine = modules.get(game);
       const { renderer } = metadata.get(game);
       if (state.winner !== null || state.currentPlayer !== seat) return false;
-      if (renderer === "uno") {
-        const view = engine.playerView(state, seat);
-        const actions = view.legalActions;
-        const skipOpts = { preserveVulnerability: true };
-        if (actions?.initialColorChoices?.length) {
-          if (
-            engine.handleMove(
-              { color: actions.initialColorChoices[0] },
-              state,
-              seat,
-              skipOpts,
-            ) !== null
-          )
-            return false;
-        }
+      if (
+        renderer === "uno" ||
+        renderer === "shedding" ||
+        renderer === "pairs"
+      ) {
         return (
           typeof engine.passAbandoned === "function" &&
           engine.passAbandoned(state, seat)
         );
-      }
-      if (renderer === "shedding") {
-        const view = engine.playerView(state, seat);
-        if (view.legalActions?.initialSuitChoices?.length) {
-          return (
-            engine.handleMove(
-              { suit: view.legalActions.initialSuitChoices[0] },
-              state,
-              seat,
-            ) === null
-          );
-        }
-        if (view.legalActions?.canDraw) {
-          return engine.handleMove({ draw: true }, state, seat) === null;
-        }
-        const opt = view.legalActions?.playOptions?.[0];
-        if (opt) {
-          return (
-            engine.handleMove(
-              { cardId: opt.cardId, suit: opt.calledSuits?.[0] },
-              state,
-              seat,
-            ) === null
-          );
-        }
-        return false;
-      }
-      if (renderer === "pairs") {
-        const target = engine.drawTarget(state, seat);
-        if (target < 0 || !state.hands[target]?.length) return false;
-        const ok = engine.handleMove({ cardIndex: 0 }, state, seat) === null;
-        if (state.messages) state.messages = [];
-        return ok;
       }
       return false;
     },
@@ -184,16 +141,27 @@ function adapt(id, version, manifest, load) {
       const { currentPlayer, winner } = state;
       if (renderer === "pairs") {
         const safePairs = engine.playerView(state, seat);
+        const messages = Array.isArray(safePairs.messages)
+          ? safePairs.messages.slice(-10).map((m) => ({
+              kind: m.kind || "",
+              from: Number.isInteger(m.from) ? m.from : null,
+              to: Number.isInteger(m.to) ? m.to : null,
+              player: Number.isInteger(m.player) ? m.player : null,
+              rank: typeof m.rank === "string" ? m.rank : null,
+              cardDrawn: typeof m.cardDrawn === "string" ? m.cardDrawn : null,
+            }))
+          : [];
         return {
           currentPlayer,
           winner,
           forfeit: Boolean(state.forfeit),
           handSizes: state.handSizes,
           loser: state.loser,
-          hand: state.hands[seat],
-          target: engine.drawTarget(state, seat),
+          hand: seat >= 0 ? state.hands[seat] || [] : [],
+          target: seat >= 0 ? engine.drawTarget(state, seat) : -1,
           lastDraw: safePairs.lastDraw || null,
           lastDiscards: safePairs.lastDiscards || null,
+          messages,
         };
       }
       if (publicGrid) {
@@ -288,6 +256,89 @@ function adapt(id, version, manifest, load) {
       }
       if (state.forfeit) safe.forfeit = true;
       return safe;
+    },
+    spectatorView(game, state) {
+      const { renderer } = metadata.get(game);
+      if (renderer === "uno") {
+        const view = this.playerView(game, state, 0);
+        return {
+          currentPlayer: view.currentPlayer,
+          winner: view.winner,
+          forfeit: Boolean(view.forfeit),
+          phase: view.phase,
+          direction: view.direction,
+          currentColor: view.currentColor,
+          discardTop: view.discardTop,
+          stockCount: view.stockCount,
+          recyclableCount: view.recyclableCount,
+          hand: [],
+          handSizes: view.handSizes,
+          unoCalled: view.unoCalled,
+          unoVulnerable: view.unoVulnerable,
+          drawnCardId: null,
+          pendingWild4: view.pendingWild4,
+          lastEvent: view.lastEvent,
+          winPoints: view.winPoints,
+          scores: view.scores,
+          legalActions: {
+            initialColorChoices: [],
+            playOptions: [],
+            canDraw: false,
+            canPass: false,
+            canAcceptWild4: false,
+            canChallengeWild4: false,
+            canCatchUno: false,
+            canCallUno: false,
+          },
+          spectator: true,
+        };
+      }
+      if (renderer === "shedding") {
+        const view = this.playerView(game, state, 0);
+        return {
+          currentPlayer: view.currentPlayer,
+          winner: view.winner,
+          forfeit: Boolean(view.forfeit),
+          hand: [],
+          handSizes: view.handSizes,
+          discardTop: view.discardTop,
+          currentSuit: view.currentSuit,
+          stockCount: view.stockCount,
+          legalActions: {
+            initialSuitChoices: [],
+            playOptions: [],
+            canDraw: false,
+          },
+          spectator: true,
+        };
+      }
+      if (renderer === "pairs") {
+        const view = this.playerView(game, state, -1);
+        return {
+          currentPlayer: view.currentPlayer,
+          winner: view.winner,
+          forfeit: Boolean(view.forfeit),
+          handSizes: view.handSizes,
+          loser: view.loser,
+          hand: [],
+          target: -1,
+          lastDraw: view.lastDraw ? { ...view.lastDraw, card: null } : null,
+          lastDiscards: view.lastDiscards,
+          messages: (view.messages || []).map((m) => ({
+            ...m,
+            cardDrawn: null,
+          })),
+          spectator: true,
+        };
+      }
+      const view = this.playerView(game, state, -1);
+      return {
+        ...view,
+        legalMoves: [],
+        chainFrom: null,
+        mustCapture: false,
+        spectator: true,
+      };
     },
   };
 }

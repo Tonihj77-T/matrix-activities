@@ -234,7 +234,7 @@ function runtime(providers = local) {
     };
   }
 
-  function view(t, u) {
+  function view(t, u, { allowSpectator = false } = {}) {
     if (!t) return null;
     const { state, remote, joins, ...result } = t;
     const left = leftList(t);
@@ -256,10 +256,16 @@ function runtime(providers = local) {
         },
       };
     }
-    if (!active || !state) return base;
+    if (!state) return base;
     const adapter = games.get(t.game);
     check(adapter, 503);
     const { provider } = adapter;
+    if (!active) {
+      if (allowSpectator && typeof provider.spectatorView === "function") {
+        return { ...base, state: provider.spectatorView(t.game, state) };
+      }
+      return base;
+    }
     return { ...base, state: provider.playerView(t.game, state, i) };
   }
 

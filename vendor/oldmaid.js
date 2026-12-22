@@ -57,6 +57,7 @@ function discardAllPairsWithLog(hand) {
 exports.createState = () => ({
   hands: [],
   handSizes: [],
+  abandoned: [],
   currentPlayer: 0,
   winner: null,
   loser: null,
@@ -65,11 +66,16 @@ exports.createState = () => ({
   messages: [],         // log: [{text, time, highlight}]
 });
 
+function isAbandoned(state, seat) {
+  return Array.isArray(state.abandoned) && state.abandoned.includes(seat);
+}
+
 exports.initGame = function (state, playerCount) {
   const deck = createDeck();
   shuffle(deck);
 
   state.hands = [];
+  state.abandoned = [];
   for (let i = 0; i < playerCount; i++) state.hands.push([]);
   for (let i = 0; i < deck.length; i++) {
     state.hands[i % playerCount].push(deck[i]);
@@ -93,18 +99,87 @@ exports.initGame = function (state, playerCount) {
   state.handSizes = state.hands.map(h => h.length);
 };
 
-// Seat the current player draws from: the next one (clockwise) who still has cards, or -1.
+// Seat the current player draws from: the next active one (clockwise) who still has cards, or -1.
 exports.drawTarget = function (state, playerIndex) {
   const n = state.hands.length;
   for (let k = 1; k < n; k++) {
     const t = (playerIndex + k) % n;
-    if (state.hands[t].length > 0) return t;
+    if (!isAbandoned(state, t) && state.hands[t].length > 0) return t;
   }
   return -1;
 };
 
+exports.onLeave = function (state, seat) {
+  if (!Array.isArray(state.abandoned)) state.abandoned = [];
+  if (!state.abandoned.includes(seat)) state.abandoned.push(seat);
+  if (state.winner !== null || state.loser !== null) return;
+  const active = [];
+  for (let i = 0; i < state.hands.length; i++) {
+    if (!isAbandoned(state, i)) active.push(i);
+  }
+  const leftover = state.hands[seat] ? state.hands[seat].splice(0) : [];
+  const activeWithCards = active.filter(i => state.hands[i].length > 0);
+  const recipients = activeWithCards.length ? activeWithCards : active;
+  if (leftover.length && recipients.length) {
+    shuffle(leftover);
+    for (let k = 0; k < leftover.length; k++) {
+      const target = recipients[k % recipients.length];
+      state.hands[target].push(leftover[k]);
+    }
+    for (const target of recipients) {
+      const discards = discardAllPairsWithLog(state.hands[target]);
+      if (discards.length > 0) {
+        for (const d of discards) {
+          state.messages.push({
+            text: pick(state, 'P' + (target + 1) + ' 弃掉对子: ' + d.rank + ' ' + d.rank, 'P' + (target + 1) + ' discarded pair: ' + d.rank + ' ' + d.rank),
+            time: Date.now(),
+            highlight: true,
+            kind: 'pair',
+            player: target,
+            rank: d.rank,
+          });
+        }
+        state.lastDiscards = { player: target, pairs: discards };
+      }
+    }
+    while (state.messages.length > 30) state.messages.shift();
+  }
+  state.handSizes = state.hands.map(h => h.length);
+  state.lastDraw = null;
+  const withCards = active.filter(i => state.hands[i].length > 0);
+  if (withCards.length <= 1) {
+    state.loser = withCards.length ? withCards[0] : (active[0] ?? seat);
+    state.winner = -1;
+    return;
+  }
+  if (isAbandoned(state, state.currentPlayer) || state.hands[state.currentPlayer].length === 0) {
+    const n = state.hands.length;
+    for (let k = 1; k <= n; k++) {
+      const cand = (state.currentPlayer + k) % n;
+      if (!isAbandoned(state, cand) && state.hands[cand].length > 0) {
+        state.currentPlayer = cand;
+        break;
+      }
+    }
+  }
+};
+
+exports.passAbandoned = function (state, seat) {
+  if (state.winner !== null || state.loser !== null || state.currentPlayer !== seat) return false;
+  const n = state.hands.length;
+  for (let k = 1; k <= n; k++) {
+    const cand = (seat + k) % n;
+    if (!isAbandoned(state, cand) && state.hands[cand].length > 0) {
+      state.currentPlayer = cand;
+      return true;
+    }
+  }
+  return false;
+};
+
 exports.handleMove = function (data, state, playerIndex) {
   if (state.winner !== null || state.loser !== null) return 'g_game_over';
+  if (isAbandoned(state, playerIndex)) return 'g_not_your_turn';
   if (state.currentPlayer !== playerIndex) return 'g_not_your_turn';
   if (state.hands[playerIndex].length === 0) return 'om_no_hand';
 
@@ -118,7 +193,7 @@ exports.handleMove = function (data, state, playerIndex) {
   if (drawFrom < 0) return 'om_player_no_cards';
 
   // Validate cardIndex — player picks a specific face-down card
-  if (typeof cardIndex !== 'number' || cardIndex < 0 || cardIndex >= state.hands[drawFrom].length) {
+  if (!Number.isInteger(cardIndex) || cardIndex < 0 || cardIndex >= state.hands[drawFrom].length) {
     return 'om_invalid_draw_position';
   }
 
@@ -145,7 +220,7 @@ exports.handleMove = function (data, state, playerIndex) {
   if (discards.length > 0) {
     for (const d of discards) {
       state.messages.push({
-        text: pick(state, 'P' + (playerIndex + 1) + ' 弃掉对子: ' + d.rank + ' ' + d.rank + ' ✅', 'P' + (playerIndex + 1) + ' discarded pair: ' + d.rank + ' ' + d.rank + ' ✅'),
+        text: pick(state, 'P' + (playerIndex + 1) + ' 弃掉对子: ' + d.rank + ' ' + d.rank, 'P' + (playerIndex + 1) + ' discarded pair: ' + d.rank + ' ' + d.rank),
         time: Date.now(),
         highlight: true,
         kind: 'pair',
@@ -163,10 +238,10 @@ exports.handleMove = function (data, state, playerIndex) {
   if (state.hands[playerIndex].length === 0) {
     state.messages.push({ text: pick(state, 'P' + (playerIndex + 1) + ' 手牌清空！', 'P' + (playerIndex + 1) + ' hand is empty!'), time: Date.now(), highlight: true, kind: 'empty', player: playerIndex });
   }
-  // The game is over as soon as at most one player still holds cards: that player has the joker.
+  // The game is over as soon as at most one active player still holds cards: that player has the joker.
   const withCards = [];
   for (let i = 0; i < state.hands.length; i++) {
-    if (state.hands[i].length > 0) withCards.push(i);
+    if (!isAbandoned(state, i) && state.hands[i].length > 0) withCards.push(i);
   }
   if (withCards.length <= 1) {
     state.handSizes = state.hands.map(h => h.length);
@@ -175,10 +250,10 @@ exports.handleMove = function (data, state, playerIndex) {
     return null;
   }
 
-  // Move to next player with cards (skip empty hands)
+  // Move to next active player with cards (skip empty hands and abandoned seats)
   let turn = (playerIndex + 1) % state.hands.length;
   for (let i = 0; i < state.hands.length; i++) {
-    if (state.hands[turn].length > 0) break;
+    if (!isAbandoned(state, turn) && state.hands[turn].length > 0) break;
     turn = (turn + 1) % state.hands.length;
   }
   state.currentPlayer = turn;

@@ -332,6 +332,18 @@ function handleMove(move, state, seat, opts = {}) {
     return "Invalid seat";
   }
 
+  // Reject ambiguous mixed payloads (e.g. { draw: true, cardId: "u1" } or { catchUno: true, cardId: "u1" }).
+  const flagCount = [
+    move.catchUno === true,
+    move.callUno === true,
+    move.acceptWild4 === true,
+    move.challengeWild4 === true,
+    move.draw === true,
+    move.pass === true,
+    move.cardId !== undefined,
+  ].filter(Boolean).length;
+  if (flagCount > 1) return "Ambiguous move";
+
   // Catch another player who dropped to 1 card without declaring UNO
   // (allowed out of turn so 2-player Skip/Reverse/Draw 2 remain catchable).
   if (move.catchUno === true) {
@@ -507,16 +519,19 @@ function handleMove(move, state, seat, opts = {}) {
   if (hand.length === 0) {
     state.currentColor = card.color === "wild" ? move.color : card.color;
     let penaltyDrawn = 0;
+    let penaltyTarget = null;
     if (card.value === "draw2" || card.value === "wild4") {
-      const target = nextSeat(state, seat, 1);
+      // A last-card Wild+4 is never a bluff because no other card remains in hand.
+      penaltyTarget = nextSeat(state, seat, 1);
       const count = card.value === "draw2" ? 2 : 4;
-      penaltyDrawn = drawCards(state, target, count).length;
+      penaltyDrawn = drawCards(state, penaltyTarget, count).length;
     }
     state.lastEvent = {
       type: "win-play",
       actor: seat,
       card: { color: card.color, value: card.value },
       color: state.currentColor,
+      ...(penaltyTarget !== null ? { target: penaltyTarget } : {}),
       ...(penaltyDrawn ? { count: penaltyDrawn } : {}),
     };
     finishGame(state, seat);
@@ -691,23 +706,47 @@ function onLeave(state, seat) {
         ...(pending.prevColor ? { color: pending.prevColor } : {}),
       };
     } else if (pending.target === seat) {
-      state.pendingWild4 = null;
-      state.phase = "play";
-      if (state.currentPlayer === seat) {
-        state.currentPlayer = nextSeat(state, seat, 1);
+      const nextTarget = nextSeat(state, seat, 1);
+      if (nextTarget === pending.by || isAbandoned(state, nextTarget)) {
+        state.pendingWild4 = null;
+        state.phase = "play";
+        state.currentPlayer = nextTarget;
+        state.lastEvent = { type: "abandoned-skip", actor: seat };
+      } else {
+        state.pendingWild4 = { ...pending, target: nextTarget };
+        state.currentPlayer = nextTarget;
+        state.lastEvent = {
+          type: "wild4",
+          actor: pending.by,
+          target: nextTarget,
+          color: state.currentColor,
+          card: { color: "wild", value: "wild4" },
+          uno: Boolean(state.unoCalled?.[pending.by]),
+        };
       }
-      state.lastEvent = { type: "abandoned-skip", actor: seat };
     }
+  }
+  if (
+    state.winner === null &&
+    state.drawPile.length === 0 &&
+    state.discardPile.length <= 1 &&
+    state.consecutiveEmptyPasses > 0 &&
+    state.consecutiveEmptyPasses >= activeSeatCount(state)
+  ) {
+    resolveEmptyDeck(state);
   }
 }
 
 function passAbandoned(state, seat) {
   if (state.winner !== null || state.currentPlayer !== seat) return false;
-  state.phase = "play";
+  const keepInitialColor = state.phase === "choose-initial-color";
+  state.phase = keepInitialColor ? "choose-initial-color" : "play";
   state.drawnCardId = null;
   state.pendingWild4 = null;
   state.currentPlayer = nextSeat(state, seat, 1);
-  state.lastEvent = { type: "abandoned-skip", actor: seat };
+  state.lastEvent = keepInitialColor
+    ? { type: "start-wild", actor: state.currentPlayer }
+    : { type: "abandoned-skip", actor: seat };
   return true;
 }
 

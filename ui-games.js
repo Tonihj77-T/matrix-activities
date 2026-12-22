@@ -310,6 +310,7 @@ function renderShedding(ctx) {
     "pile-draw-btn" + (canDraw ? " is-actionable" : ""),
   );
   drawBtn.type = "button";
+  drawBtn.dataset.focusKey = "eights-draw";
   drawBtn.disabled = !canDraw;
   buildCardBack(drawBtn, String(s.stockCount));
   drawBtn.setAttribute(
@@ -387,6 +388,7 @@ function renderShedding(ctx) {
         "compact ghost-btn",
       );
       cancel.type = "button";
+      cancel.dataset.focusKey = "suit-cancel";
       cancel.onclick = () => setPendingSuitCard(null);
     }
     const row = make("div", "", box, "suit-picker-grid");
@@ -398,6 +400,7 @@ function renderShedding(ctx) {
         "suit-choice-btn " + (isRedSuit(suit) ? "suit-red" : "suit-black"),
       );
       sb.type = "button";
+      sb.dataset.focusKey = "suit-" + suit;
       sb.append(suitSvg(suit, "suit-choice-svg"));
       make("span", suitNames[suit] || suit, sb);
       sb.onclick = () => {
@@ -407,53 +410,119 @@ function renderShedding(ctx) {
     }
   }
 
-  // Player hand
-  const handSection = make("div", "", table, "hand-section");
-  const handHeader = make("div", "", handSection, "hand-header");
-  make(
-    "span",
-    T("Deine Hand", "Your hand") + " (" + s.hand.length + ")",
-    handHeader,
-  );
-  if (canDraw) {
-    const drawTextBtn = make(
-      "button",
-      T("Karte ziehen", "Draw card"),
+  // Player hand (hidden for spectators)
+  if (!s.spectator) {
+    const SUIT_ORDER = { clubs: 0, diamonds: 1, hearts: 2, spades: 3 };
+    const RANK_ORDER = {
+      A: 1,
+      2: 2,
+      3: 3,
+      4: 4,
+      5: 5,
+      6: 6,
+      7: 7,
+      8: 14,
+      9: 9,
+      10: 10,
+      J: 11,
+      Q: 12,
+      K: 13,
+    };
+    const sortedHand = [...(s.hand || [])].sort((a, b) => {
+      const sa = SUIT_ORDER[normalizeSuit(a.suit)] ?? 9;
+      const sb = SUIT_ORDER[normalizeSuit(b.suit)] ?? 9;
+      if (sa !== sb) return sa - sb;
+      return (
+        (RANK_ORDER[String(a.rank).toUpperCase()] ?? 99) -
+        (RANK_ORDER[String(b.rank).toUpperCase()] ?? 99)
+      );
+    });
+    const handSection = make("div", "", table, "hand-section");
+    const handHeader = make("div", "", handSection, "hand-header");
+    make(
+      "span",
+      T("Deine Hand", "Your hand") + " (" + sortedHand.length + ")",
       handHeader,
-      "compact primary",
     );
-    drawTextBtn.type = "button";
-    drawTextBtn.onclick = () => onMove({ draw: true });
-  }
+    if (canDraw) {
+      const drawTextBtn = make(
+        "button",
+        T("Karte ziehen", "Draw card"),
+        handHeader,
+        "compact primary",
+      );
+      drawTextBtn.type = "button";
+      drawTextBtn.dataset.focusKey = "eights-draw-btn";
+      drawTextBtn.onclick = () => onMove({ draw: true });
+    }
 
-  const handGrid = make("div", "", handSection, "card-hand");
-  for (const c of s.hand) {
-    const opt = s.legalActions?.playOptions?.find((m) => m.cardId === c.id);
-    const playable = Boolean(turn && opt);
-    const isChosen = Boolean(pendingSuitCard && pendingSuitCard === c.id);
-    const cb = make(
-      "button",
-      "",
-      handGrid,
-      "hand-card-btn" +
-        (playable ? " is-playable" : turn ? " is-dimmed" : "") +
-        (isChosen ? " is-chosen" : ""),
-    );
-    cb.type = "button";
-    cb.disabled = !playable;
-    buildPlayingCardContent(cb, c.rank, c.suit, { wildRank: "8" });
-    cb.setAttribute(
-      "aria-label",
-      formatRank(c.rank) + " " + (suitNames[normalizeSuit(c.suit)] || c.suit),
-    );
-    if (playable) {
-      cb.onclick = () => {
-        if (opt.calledSuits?.length) setPendingSuitCard(isChosen ? null : c.id);
-        else onMove({ cardId: c.id });
-      };
+    const handGrid = make("div", "", handSection, "card-hand");
+    for (const c of sortedHand) {
+      const opt = s.legalActions?.playOptions?.find((m) => m.cardId === c.id);
+      const playable = Boolean(turn && opt);
+      const isChosen = Boolean(pendingSuitCard && pendingSuitCard === c.id);
+      const cb = make(
+        "button",
+        "",
+        handGrid,
+        "hand-card-btn" +
+          (playable ? " is-playable" : turn ? " is-dimmed" : "") +
+          (isChosen ? " is-chosen" : ""),
+      );
+      cb.type = "button";
+      cb.dataset.focusKey = "card-" + c.id;
+      cb.disabled = !playable;
+      buildPlayingCardContent(cb, c.rank, c.suit, { wildRank: "8" });
+      cb.setAttribute(
+        "aria-label",
+        formatRank(c.rank) + " " + (suitNames[normalizeSuit(c.suit)] || c.suit),
+      );
+      if (playable) {
+        cb.onclick = () => {
+          if (opt.calledSuits?.length)
+            setPendingSuitCard(isChosen ? null : c.id);
+          else onMove({ cardId: c.id });
+        };
+      }
     }
   }
   renderRulesHint("eights", container, ctx);
+}
+
+function formatPairsMessage(m, t, T, formatName) {
+  if (!m || !m.kind) return "";
+  if (m.kind === "draw" && Number.isInteger(m.to) && Number.isInteger(m.from)) {
+    const drawer = formatName(t.players[m.to] || "");
+    const target = formatName(t.players[m.from] || "");
+    if (m.cardDrawn) {
+      return (
+        drawer +
+        T(" zog ", " drew ") +
+        m.cardDrawn +
+        T(" von ", " from ") +
+        target
+      );
+    }
+    return drawer + T(" zog eine Karte von ", " drew a card from ") + target;
+  }
+  if (
+    (m.kind === "pair" || m.kind === "open_pair") &&
+    Number.isInteger(m.player) &&
+    m.rank
+  ) {
+    return (
+      formatName(t.players[m.player] || "") +
+      T(" legte Paar ", " discarded pair ") +
+      formatRank(m.rank)
+    );
+  }
+  if (m.kind === "empty" && Number.isInteger(m.player)) {
+    return (
+      formatName(t.players[m.player] || "") +
+      T(" ist kartenfrei!", " cleared their hand!")
+    );
+  }
+  return "";
 }
 
 function renderPairs(ctx) {
@@ -465,43 +534,50 @@ function renderPairs(ctx) {
   renderOpponentsStrip(table, t, s, seat, ctx);
 
   const pairsEvents = [];
-  if (
-    s.lastDraw &&
-    Number.isInteger(s.lastDraw.to) &&
-    Number.isInteger(s.lastDraw.from)
-  ) {
-    const drawer = formatName(t.players[s.lastDraw.to] || "");
-    const target = formatName(t.players[s.lastDraw.from] || "");
-    if (s.lastDraw.card) {
-      const c = s.lastDraw.card;
-      const sKey = normalizeSuit(c.suit);
-      const cardLabel = sKey
-        ? formatRank(c.rank) + " " + (suitNames[sKey] || sKey)
-        : "Joker";
+  if (Array.isArray(s.messages) && s.messages.length) {
+    for (const m of s.messages.slice(-4)) {
+      const txt = formatPairsMessage(m, t, T, formatName);
+      if (txt) pairsEvents.push(txt);
+    }
+  } else {
+    if (
+      s.lastDraw &&
+      Number.isInteger(s.lastDraw.to) &&
+      Number.isInteger(s.lastDraw.from)
+    ) {
+      const drawer = formatName(t.players[s.lastDraw.to] || "");
+      const target = formatName(t.players[s.lastDraw.from] || "");
+      if (s.lastDraw.card) {
+        const c = s.lastDraw.card;
+        const sKey = normalizeSuit(c.suit);
+        const cardLabel = sKey
+          ? formatRank(c.rank) + " " + (suitNames[sKey] || sKey)
+          : "Joker";
+        pairsEvents.push(
+          drawer +
+            T(" zog ", " drew ") +
+            cardLabel +
+            T(" von ", " from ") +
+            target,
+        );
+      } else {
+        pairsEvents.push(
+          drawer + T(" zog eine Karte von ", " drew a card from ") + target,
+        );
+      }
+    }
+    if (
+      s.lastDiscards?.pairs?.length &&
+      Number.isInteger(s.lastDiscards.player)
+    ) {
+      const who = formatName(t.players[s.lastDiscards.player] || "");
+      const ranks = s.lastDiscards.pairs
+        .map((p) => formatRank(p.rank))
+        .join(", ");
       pairsEvents.push(
-        drawer +
-          T(" zog ", " drew ") +
-          cardLabel +
-          T(" von ", " from ") +
-          target,
-      );
-    } else {
-      pairsEvents.push(
-        drawer + T(" zog eine Karte von ", " drew a card from ") + target,
+        T("Letztes Paar: ", "Last pair: ") + who + " (" + ranks + ")",
       );
     }
-  }
-  if (
-    s.lastDiscards?.pairs?.length &&
-    Number.isInteger(s.lastDiscards.player)
-  ) {
-    const who = formatName(t.players[s.lastDiscards.player] || "");
-    const ranks = s.lastDiscards.pairs
-      .map((p) => formatRank(p.rank))
-      .join(", ");
-    pairsEvents.push(
-      T("Letztes Paar: ", "Last pair: ") + who + " (" + ranks + ")",
-    );
   }
   if (pairsEvents.length) {
     const evBar = make(
@@ -528,43 +604,48 @@ function renderPairs(ctx) {
     for (let cardIndex = 0; cardIndex < count; cardIndex++) {
       const b = make("button", "", fan, "hidden-pick-btn");
       b.type = "button";
+      b.dataset.focusKey = "pick-" + cardIndex;
       buildCardBack(b, String(cardIndex + 1));
       b.setAttribute(
         "aria-label",
-        T("Karte ", "Card ") + (cardIndex + 1) + T(" ziehen", " draw"),
+        de
+          ? "Karte " + (cardIndex + 1) + " ziehen"
+          : "Draw card " + (cardIndex + 1),
       );
       b.onclick = () => onMove({ cardIndex });
     }
   }
 
-  // Own hand
-  const handSection = make("div", "", table, "hand-section");
-  make(
-    "div",
-    T("Deine Hand", "Your hand") + " (" + s.hand.length + ")",
-    handSection,
-    "hand-header",
-  );
-  if (s.hand.length === 0 && s.winner === null) {
+  // Own hand (hidden for spectators)
+  if (!s.spectator) {
+    const handSection = make("div", "", table, "hand-section");
     make(
-      "p",
-      T(
-        "Alle Paare abgelegt – du bist sicher!",
-        "All pairs cleared — you are safe!",
-      ),
+      "div",
+      T("Deine Hand", "Your hand") + " (" + s.hand.length + ")",
       handSection,
-      "safe-hand-note",
+      "hand-header",
     );
-  } else {
-    const handGrid = make("div", "", handSection, "card-hand");
-    for (const c of s.hand) {
-      const card = make("div", "", handGrid, "hand-card-static");
-      buildPlayingCardContent(card, c.rank, c.suit);
-      const sKey = normalizeSuit(c.suit);
-      card.setAttribute(
-        "aria-label",
-        sKey ? formatRank(c.rank) + " " + suitNames[sKey] : "Joker",
+    if (s.hand.length === 0 && s.winner === null) {
+      make(
+        "p",
+        T(
+          "Alle Paare abgelegt – du bist sicher!",
+          "All pairs cleared — you are safe!",
+        ),
+        handSection,
+        "safe-hand-note",
       );
+    } else {
+      const handGrid = make("div", "", handSection, "card-hand");
+      for (const c of s.hand) {
+        const card = make("div", "", handGrid, "hand-card-static");
+        buildPlayingCardContent(card, c.rank, c.suit);
+        const sKey = normalizeSuit(c.suit);
+        card.setAttribute(
+          "aria-label",
+          sKey ? formatRank(c.rank) + " " + suitNames[sKey] : "Joker",
+        );
+      }
     }
   }
   renderRulesHint("oldmaid", container, ctx);
@@ -587,6 +668,7 @@ function renderConnect4(ctx) {
     for (let col = 0; col < cols; col++) {
       const slot = make("button", "", previewRow, "c4-drop-col");
       slot.type = "button";
+      slot.dataset.focusKey = "c4-drop-" + col;
       slot.disabled = !legalCols.has(col);
       slot.setAttribute("aria-label", T("Spalte ", "Column ") + (col + 1));
       make("span", "", slot, "c4-preview-disc side-" + s.currentPlayer);
@@ -624,6 +706,7 @@ function renderConnect4(ctx) {
           (isWin ? " is-win" : ""),
       );
       cell.type = "button";
+      cell.dataset.focusKey = "c4-" + row + "-" + col;
       cell.dataset.col = String(col);
       cell.disabled = !canDrop;
       cell.setAttribute(
@@ -734,6 +817,7 @@ function renderChessLike(ctx) {
     "compact ghost-btn",
   );
   flipBtn.type = "button";
+  flipBtn.dataset.focusKey = "flip-board";
   flipBtn.setAttribute("aria-pressed", String(Boolean(flipped)));
   flipBtn.onclick = () => toggleFlip();
 
@@ -749,12 +833,14 @@ function renderChessLike(ctx) {
       "compact ghost-btn",
     );
     cancel.type = "button";
+    cancel.dataset.focusKey = "promote-cancel";
     cancel.onclick = () => setPendingPromotion(null);
     const opts = make("div", "", menu, "promote-options");
     for (const m of pendingPromotion.choices) {
       const pType = String(m.promotion || "q").toUpperCase();
       const pb = make("button", "", opts, "promote-btn");
       pb.type = "button";
+      pb.dataset.focusKey = "promote-" + pType;
       pb.append(chessPieceSvg(pType, seat, "promote-svg"));
       make("span", pieceNames[pType] || pType, pb);
       pb.onclick = () => {
@@ -846,6 +932,7 @@ function renderChessLike(ctx) {
           (canSelectOwn ? " can-pick" : ""),
       );
       cell.type = "button";
+      cell.dataset.focusKey = "sq-" + row + "-" + col;
       cell.disabled = !turn || (!legal && !canSelectOwn);
       if (canSelectOwn || isSelected) {
         cell.setAttribute("aria-pressed", String(isSelected));
@@ -997,13 +1084,28 @@ function renderGridGame(ctx) {
           (isWin ? " is-win" : ""),
       );
       cell.type = "button";
+      cell.dataset.focusKey = "grid-" + row + "-" + col;
       cell.disabled = !legal;
-      cell.setAttribute(
-        "aria-label",
-        String.fromCharCode(97 + col) +
-          (rows - row) +
-          (v === null ? "" : " " + formatName(t.players[v])),
-      );
+      const coordLabel = String.fromCharCode(97 + col) + (rows - row);
+      let stateLabel = "";
+      if (v === null) {
+        stateLabel = T("leer", "empty");
+        if (legal) {
+          stateLabel +=
+            isReversi && moveObj.flips?.length
+              ? " (" + T("dreht ", "flips ") + moveObj.flips.length + ")"
+              : " (" + T("Zug", "move") + ")";
+        }
+      } else if (isTtt) {
+        stateLabel = (v === 0 ? "X " : "O ") + formatName(t.players[v]);
+      } else if (isReversi || isGomoku) {
+        stateLabel =
+          (v === 0 ? T("Schwarz ", "Black ") : T("Weiß ", "White ")) +
+          formatName(t.players[v]);
+      } else {
+        stateLabel = formatName(t.players[v]);
+      }
+      cell.setAttribute("aria-label", coordLabel + " " + stateLabel);
 
       if (v !== null) {
         if (isTtt) {
@@ -1193,15 +1295,20 @@ function unoEventText(ev, t, T, de, formatName = shortName) {
       return (
         nameOf(ev.actor) + T(" passte (Stapel leer).", " passed (deck empty).")
       );
-    case "win-play":
+    case "win-play": {
+      const penaltyNote = ev.count
+        ? Number.isInteger(ev.target)
+          ? " (" +
+            nameOf(ev.target) +
+            " +" +
+            ev.count +
+            T(" Strafkarten)", " penalty cards)")
+          : " (+" + ev.count + T(" Strafkarten)", " penalty cards)")
+        : "!";
       return (
-        nameOf(ev.actor) +
-        T(" gewann mit ", " won with ") +
-        card +
-        (ev.count
-          ? " (+" + ev.count + T(" Strafkarten)", " penalty cards)")
-          : "!")
+        nameOf(ev.actor) + T(" gewann mit ", " won with ") + card + penaltyNote
       );
+    }
     case "win-empty":
       return ev.draw
         ? T(
@@ -1321,6 +1428,7 @@ function renderUno(ctx) {
     "pile-draw-btn" + (canDraw ? " is-actionable" : ""),
   );
   drawBtn.type = "button";
+  drawBtn.dataset.focusKey = "uno-draw";
   drawBtn.disabled = !canDraw;
   buildUnoCardBack(drawBtn, String(shownStock));
   drawBtn.setAttribute(
@@ -1395,6 +1503,7 @@ function renderUno(ctx) {
         "uno-catch-btn",
       );
       catchBtn.type = "button";
+      catchBtn.dataset.focusKey = "uno-catch";
       catchBtn.onclick = () => onMove({ catchUno: true });
     }
     if (turn && legal.canCallUno) {
@@ -1405,6 +1514,7 @@ function renderUno(ctx) {
         "uno-toggle-btn is-armed",
       );
       callBtn.type = "button";
+      callBtn.dataset.focusKey = "uno-call-now";
       callBtn.onclick = () => onMove({ callUno: true });
     }
   }
@@ -1452,6 +1562,7 @@ function renderUno(ctx) {
       "primary compact",
     );
     acceptBtn.type = "button";
+    acceptBtn.dataset.focusKey = "uno-accept-w4";
     acceptBtn.onclick = () => onMove({ acceptWild4: true });
     const chalBtn = make(
       "button",
@@ -1460,6 +1571,7 @@ function renderUno(ctx) {
       "danger-btn compact",
     );
     chalBtn.type = "button";
+    chalBtn.dataset.focusKey = "uno-challenge-w4";
     chalBtn.onclick = () => onMove({ challengeWild4: true });
   }
 
@@ -1481,6 +1593,7 @@ function renderUno(ctx) {
       "compact",
     );
     passBtn.type = "button";
+    passBtn.dataset.focusKey = "uno-keep-pass";
     passBtn.onclick = () => onMove({ pass: true });
   }
 
@@ -1506,6 +1619,7 @@ function renderUno(ctx) {
         "compact ghost-btn",
       );
       cancel.type = "button";
+      cancel.dataset.focusKey = "color-cancel";
       cancel.onclick = () => setPendingSuitCard(null);
     }
     const row = make("div", "", box, "suit-picker-grid");
@@ -1517,6 +1631,7 @@ function renderUno(ctx) {
         "uno-color-choice-btn uno-choice-" + color,
       );
       cb.type = "button";
+      cb.dataset.focusKey = "color-" + color;
       cb.append(unoColorGlyphSvg(color, "uno-pill-glyph"));
       make("span", colorNames[color] || color, cb);
       cb.onclick = () => {
@@ -1529,102 +1644,110 @@ function renderUno(ctx) {
     }
   }
 
-  // Player hand
-  const handSection = make("div", "", table, "hand-section");
-  const handHeader = make("div", "", handSection, "hand-header");
-  const handTitle = make("span", "", handHeader, "uno-hand-title");
-  make(
-    "span",
-    T("Deine Hand", "Your hand") + " (" + s.hand.length + ")",
-    handTitle,
-  );
-  if (s.hand.length === 1 && s.unoCalled?.[seat]) {
-    make("span", "UNO", handTitle, "badge uno-badge");
-  }
-  const handTools = make("div", "", handHeader, "btn-group");
-  const showUnoToggle = Boolean(
-    turn &&
-    s.hand.length === 2 &&
-    (s.phase === "play" || s.phase === "drawn") &&
-    legal.playOptions?.length,
-  );
-  if (showUnoToggle) {
-    const unoBtn = make(
-      "button",
-      pendingUno
-        ? T("UNO wird angesagt", "UNO armed")
-        : T("UNO ansagen", "Call UNO"),
-      handTools,
-      "compact uno-toggle-btn" + (pendingUno ? " is-armed" : ""),
+  // Player hand (hidden for spectators)
+  if (!s.spectator) {
+    const handSection = make("div", "", table, "hand-section");
+    const handHeader = make("div", "", handSection, "hand-header");
+    const handTitle = make("span", "", handHeader, "uno-hand-title");
+    make(
+      "span",
+      T("Deine Hand", "Your hand") + " (" + s.hand.length + ")",
+      handTitle,
     );
-    unoBtn.type = "button";
-    unoBtn.setAttribute("aria-pressed", String(Boolean(pendingUno)));
-    unoBtn.onclick = () => setPendingUno(!pendingUno);
-  }
-  if (canDraw) {
-    const drawTextBtn = make(
-      "button",
-      T("Karte ziehen", "Draw card"),
-      handTools,
-      "compact primary",
+    if (s.hand.length === 1 && s.unoCalled?.[seat]) {
+      make("span", "UNO", handTitle, "badge uno-badge");
+    }
+    const handTools = make("div", "", handHeader, "btn-group");
+    const showUnoToggle = Boolean(
+      turn &&
+      s.hand.length === 2 &&
+      (s.phase === "play" || s.phase === "drawn") &&
+      legal.playOptions?.length,
     );
-    drawTextBtn.type = "button";
-    drawTextBtn.onclick = () => onMove({ draw: true });
-  }
-  if (turn && legal.canPass && s.phase === "play") {
-    const passEmptyBtn = make(
-      "button",
-      T("Passen", "Pass"),
-      handTools,
-      "compact",
-    );
-    passEmptyBtn.type = "button";
-    passEmptyBtn.onclick = () => onMove({ pass: true });
-  }
+    if (showUnoToggle) {
+      const unoBtn = make(
+        "button",
+        pendingUno
+          ? T("UNO wird angesagt", "UNO armed")
+          : T("UNO ansagen", "Call UNO"),
+        handTools,
+        "compact uno-toggle-btn" + (pendingUno ? " is-armed" : ""),
+      );
+      unoBtn.type = "button";
+      unoBtn.dataset.focusKey = "uno-arm";
+      unoBtn.setAttribute("aria-pressed", String(Boolean(pendingUno)));
+      unoBtn.onclick = () => setPendingUno(!pendingUno);
+    }
+    if (canDraw) {
+      const drawTextBtn = make(
+        "button",
+        T("Karte ziehen", "Draw card"),
+        handTools,
+        "compact primary",
+      );
+      drawTextBtn.type = "button";
+      drawTextBtn.dataset.focusKey = "uno-draw-btn";
+      drawTextBtn.onclick = () => onMove({ draw: true });
+    }
+    if (turn && legal.canPass && s.phase === "play") {
+      const passEmptyBtn = make(
+        "button",
+        T("Passen", "Pass"),
+        handTools,
+        "compact",
+      );
+      passEmptyBtn.type = "button";
+      passEmptyBtn.dataset.focusKey = "uno-pass";
+      passEmptyBtn.onclick = () => onMove({ pass: true });
+    }
 
-  // Pin newly drawn playable card at the end so it stands out immediately
-  const sortedHand = [...s.hand].sort((a, b) => {
-    const aDrawn = s.drawnCardId && a.id === s.drawnCardId ? 1 : 0;
-    const bDrawn = s.drawnCardId && b.id === s.drawnCardId ? 1 : 0;
-    if (aDrawn !== bDrawn) return aDrawn - bDrawn;
-    const cd =
-      (UNO_COLOR_ORDER[a.color] ?? 9) - (UNO_COLOR_ORDER[b.color] ?? 9);
-    if (cd !== 0) return cd;
-    return (UNO_VALUE_ORDER[a.value] ?? 99) - (UNO_VALUE_ORDER[b.value] ?? 99);
-  });
+    // Pin newly drawn playable card at the end so it stands out immediately
+    const sortedHand = [...s.hand].sort((a, b) => {
+      const aDrawn = s.drawnCardId && a.id === s.drawnCardId ? 1 : 0;
+      const bDrawn = s.drawnCardId && b.id === s.drawnCardId ? 1 : 0;
+      if (aDrawn !== bDrawn) return aDrawn - bDrawn;
+      const cd =
+        (UNO_COLOR_ORDER[a.color] ?? 9) - (UNO_COLOR_ORDER[b.color] ?? 9);
+      if (cd !== 0) return cd;
+      return (
+        (UNO_VALUE_ORDER[a.value] ?? 99) - (UNO_VALUE_ORDER[b.value] ?? 99)
+      );
+    });
 
-  const handGrid = make("div", "", handSection, "card-hand uno-hand");
-  for (const c of sortedHand) {
-    const opt = legal.playOptions?.find((m) => m.cardId === c.id);
-    const playable = Boolean(turn && opt);
-    const isChosen = Boolean(pendingSuitCard && pendingSuitCard === c.id);
-    const isDrawnCard = Boolean(s.drawnCardId && s.drawnCardId === c.id);
-    const cb = make(
-      "button",
-      "",
-      handGrid,
-      "hand-card-btn" +
-        (playable ? " is-playable" : turn ? " is-dimmed" : "") +
-        (isChosen ? " is-chosen" : "") +
-        (isDrawnCard ? " is-drawn-card" : ""),
-    );
-    cb.type = "button";
-    cb.disabled = !playable;
-    buildUnoCardContent(cb, c.color, c.value);
-    cb.setAttribute(
-      "aria-label",
-      formatUnoCardName(c, colorNames, valNames) +
-        (isDrawnCard ? T(" (neu gezogen)", " (just drawn)") : ""),
-    );
-    if (playable) {
-      cb.onclick = () => {
-        if (opt.calledColors?.length) {
-          setPendingSuitCard(isChosen ? null : c.id);
-        } else {
-          const callUnoNow = Boolean(s.hand.length === 2 && pendingUno);
-          onMove({ cardId: c.id, ...(callUnoNow ? { uno: true } : {}) });
-        }
-      };
+    const handGrid = make("div", "", handSection, "card-hand uno-hand");
+    for (const c of sortedHand) {
+      const opt = legal.playOptions?.find((m) => m.cardId === c.id);
+      const playable = Boolean(turn && opt);
+      const isChosen = Boolean(pendingSuitCard && pendingSuitCard === c.id);
+      const isDrawnCard = Boolean(s.drawnCardId && s.drawnCardId === c.id);
+      const cb = make(
+        "button",
+        "",
+        handGrid,
+        "hand-card-btn" +
+          (playable ? " is-playable" : turn ? " is-dimmed" : "") +
+          (isChosen ? " is-chosen" : "") +
+          (isDrawnCard ? " is-drawn-card" : ""),
+      );
+      cb.type = "button";
+      cb.dataset.focusKey = "uno-card-" + c.id;
+      cb.disabled = !playable;
+      buildUnoCardContent(cb, c.color, c.value);
+      cb.setAttribute(
+        "aria-label",
+        formatUnoCardName(c, colorNames, valNames) +
+          (isDrawnCard ? T(" (neu gezogen)", " (just drawn)") : ""),
+      );
+      if (playable) {
+        cb.onclick = () => {
+          if (opt.calledColors?.length) {
+            setPendingSuitCard(isChosen ? null : c.id);
+          } else {
+            const callUnoNow = Boolean(s.hand.length === 2 && pendingUno);
+            onMove({ cardId: c.id, ...(callUnoNow ? { uno: true } : {}) });
+          }
+        };
+      }
     }
   }
   renderRulesHint("uno", container, ctx);
