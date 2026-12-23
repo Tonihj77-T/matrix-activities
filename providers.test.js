@@ -304,3 +304,47 @@ test("Scribble.rs clamps custom rounds and drawingTime options safely", async ()
   assert.equal(boolForm.get("drawing_time"), "80");
   await sc.closeSession(sess);
 });
+
+test("pool fails over when an earlier slot errors and VTT rejects failed template uploads", async () => {
+  const pool = require("./providers/pool");
+  const p = pool([
+    {
+      slot: "first",
+      version: "1",
+      frameOrigins: () => [],
+      shutdown() {},
+      health: async () => ({ ready: false }),
+      createSession: async () => {
+        throw Object.assign(new Error("down"), { status: 502 });
+      },
+    },
+    {
+      slot: "second",
+      version: "1",
+      frameOrigins: () => [],
+      shutdown() {},
+      health: async () => ({ ready: true }),
+      createSession: async () => ({ externalId: "ok" }),
+    },
+  ]);
+  const created = await p.createSession({ gameId: "vtt-table" });
+  assert.equal(created.externalId, "second:ok");
+
+  const createVtt = require("./providers/vtt");
+  const vtt = createVtt(
+    {
+      url: "https://vtt.example.org",
+      presets: [
+        {
+          id: "vtt-custom",
+          title: { de: "Custom", en: "Custom" },
+          stateTemplate: { deck: [] },
+        },
+      ],
+    },
+    async () => new Response("err", { status: 500 }),
+  );
+  await assert.rejects(() => vtt.createSession({ gameId: "vtt-custom" }), {
+    status: 502,
+  });
+});

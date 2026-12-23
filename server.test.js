@@ -1099,3 +1099,68 @@ test("HSTS header, same-origin rejection, OpenID replay pre-check, RTC member fi
   }
   a.equal(hit429, true);
 });
+
+test("stale aborted /api/v1/wait does not replace a newer live waiter", async (t) => {
+  const http = require("node:http");
+  const baseNow = Date.now();
+  let offset = 0;
+  t.mock.method(Date, "now", () => baseNow + offset);
+  let releaseMembers = null;
+  let memberCalls = 0;
+  const server = gateway(env, async (url) => {
+    if (url.includes("userinfo")) return Response.json({ sub: alice });
+    if (url.includes("/members")) {
+      memberCalls++;
+      if (memberCalls === 2) {
+        await new Promise((r) => {
+          releaseMembers = r;
+        });
+      }
+      return Response.json({
+        chunk: [alice, bot].map((u) => ({
+          type: "m.room.member",
+          content: { membership: "join" },
+          event_id: "$" + u,
+          state_key: u,
+        })),
+      });
+    }
+    return Response.json({});
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+  const { token } = await post("openid", {
+    user: alice,
+    room,
+    access_token: "alice",
+  });
+  offset = 5000;
+  const port = server.address().port;
+  const req1 = http.request({
+    hostname: "127.0.0.1",
+    port,
+    path: "/api/v1/wait",
+    method: "POST",
+    headers: {
+      Origin: env.ORIGIN,
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+    },
+  });
+  req1.on("error", () => {});
+  req1.write(JSON.stringify({ version: 0 }));
+  req1.end();
+  await new Promise((r) => setTimeout(r, 20));
+  a.equal(memberCalls, 2);
+  req1.destroy();
+  await new Promise((r) => setTimeout(r, 20));
+  const w2 = post("wait", { version: 0 }, token);
+  await new Promise((r) => setTimeout(r, 20));
+  releaseMembers?.();
+  await new Promise((r) => setTimeout(r, 20));
+  await post("create", { game: "tictactoe" }, token);
+  const res2 = await w2;
+  a.equal(res2.replaced, undefined);
+  a.equal(res2.changed, true);
+});

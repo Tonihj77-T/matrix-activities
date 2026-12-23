@@ -1,5 +1,6 @@
 // One dedicated upstream per provider. The upstream must have no public listener.
 const http = require("node:http");
+const path = require("node:path");
 const { randomBytes, createHash, timingSafeEqual } = require("node:crypto");
 const secret = () => randomBytes(32).toString("base64url");
 const digest = (v) => createHash("sha256").update(String(v)).digest();
@@ -16,7 +17,7 @@ const ticket=location.hash.slice(1);
 history.replaceState(null,"",location.pathname);
 fetch("/_seat/",{method:"POST",headers:{"X-Seat":ticket}}).then(async r=>{
 if(!r.ok)throw Error();location.replace((await r.json()).path)
-}).catch(()=>document.body.textContent="Access expired. Reopen the activity.");
+}).catch(()=>document.body.textContent="Access expired. Reopen the activity. / Zugang abgelaufen. Aktivität erneut öffnen.");
 </script><body></body>`;
 module.exports = function protect(provider, config) {
   const publicOrigin = new URL(config.url).origin;
@@ -74,7 +75,7 @@ module.exports = function protect(provider, config) {
       values.some((value) => safeEqual(s.key, value)),
     );
   }
-  const deniedHtml = `<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Matrix Activities</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.5 system-ui,-apple-system,sans-serif;background:#101418;color:#edf2f7;padding:24px}main{max-width:420px;background:#182028;border:1px solid #2b3847;border-radius:14px;padding:22px}h1{margin:0 0 8px;font-size:18px}p{margin:0;color:#b8c7d9}</style><main><h1>Sitzung nicht verfügbar</h1><p>Der Spielzugang ist abgelaufen oder der Browser blockiert Cookies im eingebetteten Rahmen. Öffne das Spiel über „In neuem Tab öffnen“ direkt im Browser.</p></main></html>`;
+  const deniedHtml = `<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Matrix Activities</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.5 system-ui,-apple-system,sans-serif;background:#101418;color:#edf2f7;padding:24px}main{max-width:420px;background:#182028;border:1px solid #2b3847;border-radius:14px;padding:22px}h1{margin:0 0 8px;font-size:18px}p{margin:0 0 8px;color:#b8c7d9}p:last-child{margin-bottom:0}</style><main><h1>Sitzung nicht verfügbar</h1><p>Der Spielzugang ist abgelaufen oder der Browser blockiert Cookies im eingebetteten Rahmen. Öffne das Spiel über „In neuem Tab öffnen“ direkt im Browser.</p><p lang="en">Session unavailable. Your game seat expired or your browser blocks embedded cookies. Use "Open in new tab" to launch the game directly.</p></main></html>`;
   function proxy(req, res, head, seat) {
     const upgrade = head !== undefined;
     const headers = {
@@ -317,9 +318,10 @@ module.exports = function protect(provider, config) {
     ) {
       let normPath = "";
       try {
-        normPath = decodeURIComponent(
+        const decoded = decodeURIComponent(
           new URL(req.url, publicOrigin).pathname,
-        ).replace(/\/+/g, "/");
+        ).replace(/\\/g, "/");
+        normPath = path.posix.normalize(decoded);
       } catch {
         return deny();
       }

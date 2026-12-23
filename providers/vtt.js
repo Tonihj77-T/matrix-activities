@@ -116,6 +116,12 @@ function createVttProvider(config, request = fetch) {
           },
         ).catch(() => null);
         await res?.body?.cancel?.().catch(() => null);
+        if (!res?.ok) {
+          throw Object.assign(
+            new Error("VirtualTabletop template initialization failed"),
+            { status: 502 },
+          );
+        }
       }
       return { externalId: slug, meta: { preset: gameId } };
     },

@@ -296,7 +296,7 @@ function runtime(providers = local) {
     }
     if (!state) return base;
     const adapter = games.get(t.game);
-    check(adapter, 503);
+    if (!adapter) return { ...base, unavailable: true };
     const { provider } = adapter;
     if (!active) {
       if (allowSpectator && typeof provider.spectatorView === "function") {

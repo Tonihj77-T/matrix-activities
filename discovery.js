@@ -92,8 +92,9 @@ function isPublicIpv6(ip) {
   if (groups[0] === 0x2002) return false;
   // IETF Protocol Assignments 2001:0000::/23 (Teredo, Benchmarking, ORCHID/v2)
   if (groups[0] === 0x2001 && (groups[1] & 0xfe00) === 0x0000) return false;
-  // Documentation 2001:db8::/32
+  // Documentation 2001:db8::/32 and 3fff::/20 (RFC 9637)
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return false;
+  if (groups[0] === 0x3fff && groups[1] <= 0x0fff) return false;
   // ULA fc00::/7
   if ((groups[0] & 0xfe00) === 0xfc00) return false;
   // Link-local fe80::/10

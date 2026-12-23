@@ -193,7 +193,14 @@ test("scribbl proxy blocks lobby creation and pins lobby-id cookie", async (t) =
   });
   const cookie = claimed.headers.get("set-cookie").split(";")[0];
 
-  for (const badPath of ["/v1/lobby", "/v1/./lobby", "/v1/%6cobby"]) {
+  for (const badPath of [
+    "/v1/lobby",
+    "/v1/./lobby",
+    "/v1/%6cobby",
+    "/v1/lobby%2f%2e",
+    "/v1/lobby%2f..%2flobby",
+    "/v1/lobby%2f.",
+  ]) {
     const blocked = await fetch(local + badPath, {
       method: "POST",
       headers: { origin, cookie },

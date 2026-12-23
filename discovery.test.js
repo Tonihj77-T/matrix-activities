@@ -26,6 +26,7 @@ test("isPublicIp blocks loopback, RFC1918, CGNAT, link-local, metadata, and priv
     "::ffff:10.0.0.5",
     "2001:db8::1",
     "2001:db8::1%lo",
+    "3fff::1",
     "fe80::1%eth0",
     "192.88.99.1",
     "2002:7f00:1::1",

@@ -1127,4 +1127,19 @@ test("Crazy Eights blocks empty-stock pass when playable card exists and orphane
     action: "close",
   });
   a.equal(closed, null);
+
+  const missingLocal = {
+    id: "orphan-local",
+    game: "removed-local-game",
+    kind: "local",
+    provider: "removed-provider",
+    players: ["@a:local", "@b:local"],
+    host: "@a:local",
+    left: [],
+    revision: 1,
+    state: { currentPlayer: 0, winner: null, secret: "hidden" },
+  };
+  const missingView = view(missingLocal, "@a:local", { allowSpectator: true });
+  a.equal(missingView.unavailable, true);
+  a.equal(missingView.state, undefined);
 });

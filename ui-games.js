@@ -115,7 +115,7 @@ const UNO_VALUE_ORDER = {
 const RULES_COPY = {
   chess: [
     "Schach nach FIDE-Regeln. Figur wählen, Ziel markieren. Bei Bauernumwandlung erscheint die Figurenauswahl.",
-    "Standard FIDE chess. Select a piece, then click a highlighted target square.",
+    "Standard FIDE chess. Select a piece, then click a highlighted target square. A promotion picker appears when a pawn reaches the last rank.",
   ],
   connect4: [
     "Wirf abwechselnd einen Stein in eine der 7 Spalten. Wer zuerst vier Steine in einer Reihe bildet, gewinnt.",
@@ -345,7 +345,14 @@ function renderShedding(ctx) {
   buildCardBack(drawBtn, String(shownStock));
   drawBtn.setAttribute(
     "aria-label",
-    T("Karte ziehen", "Draw card") + " (" + shownStock + ")",
+    isReshuffle
+      ? T(
+          "Ablage mischen und ziehen (" + recyclableCount + ")",
+          "Reshuffle discard and draw (" + recyclableCount + ")",
+        )
+      : stockCount === 0
+        ? T("Stapel leer", "Deck empty")
+        : T("Karte ziehen", "Draw card") + " (" + shownStock + ")",
   );
   if (canDraw) drawBtn.onclick = () => onMove({ draw: true });
   make("span", stockLabel, drawWrap, "pile-caption");
@@ -1486,7 +1493,14 @@ function renderUno(ctx) {
   buildUnoCardBack(drawBtn, String(shownStock));
   drawBtn.setAttribute(
     "aria-label",
-    T("Karte ziehen", "Draw card") + " (" + shownStock + ")",
+    isReshuffle
+      ? T(
+          "Ablage mischen und ziehen (" + recyclableCount + ")",
+          "Reshuffle discard and draw (" + recyclableCount + ")",
+        )
+      : stockCount === 0
+        ? T("Stapel leer", "Deck empty")
+        : T("Karte ziehen", "Draw card") + " (" + shownStock + ")",
   );
   if (canDraw) {
     drawBtn.onclick = () => onMove({ draw: true });
@@ -1746,7 +1760,7 @@ function renderUno(ctx) {
     if (turn && legal.canPass && s.phase === "play") {
       const passEmptyBtn = make(
         "button",
-        T("Passen", "Pass"),
+        T("Passen (Stapel leer)", "Pass (deck empty)"),
         handTools,
         "compact",
       );

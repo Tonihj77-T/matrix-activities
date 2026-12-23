@@ -34,6 +34,7 @@ module.exports = function pool(slots) {
       };
     },
     async createSession(args) {
+      let lastError = null;
       for (const slot of slots) {
         try {
           const session = await slot.createSession(args);
@@ -43,9 +44,10 @@ module.exports = function pool(slots) {
               (slot === primary ? "" : slot.slot + ":") + session.externalId,
           };
         } catch (e) {
-          if (e.code !== "occupied") throw e;
+          if (e.code !== "occupied") lastError = e;
         }
       }
+      if (lastError) throw lastError;
       throw Object.assign(Error("All game instances occupied"), {
         status: 409,
         code: "occupied",

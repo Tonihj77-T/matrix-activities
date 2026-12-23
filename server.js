@@ -408,7 +408,10 @@ function gateway(env, request = fetch, options = {}) {
       redirect: "error",
       signal: AbortSignal.timeout(6000),
     });
-    check(res.ok, res.status === 403 ? 403 : 502);
+    if (!res.ok) {
+      await res.body?.cancel?.().catch(() => null);
+      check(false, res.status === 403 ? 403 : 502);
+    }
     return readBoundedJson(res);
   }
 
@@ -885,6 +888,9 @@ function gateway(env, request = fetch, options = {}) {
     }
 
     if (action === "wait") {
+      if (res?.destroyed || res?.writableEnded) {
+        return { changed: false, version: getRoomVersion(room) };
+      }
       const clientVer = Number.isInteger(b.version) ? b.version : -1;
       const currentVer = getRoomVersion(room);
       if (stopped || clientVer !== currentVer) {
@@ -1100,21 +1106,22 @@ function gateway(env, request = fetch, options = {}) {
       }
 
       const prevRemote = selected.remote;
-      const next = act(selected, user, { ...b, ...extra, action }, moderator);
-      if (next) {
-        try {
-          updateSession(room, next, expectedRev);
-        } catch (err) {
-          if (extra.remote?.externalId) {
-            remoteProvider
-              ?.closeSession?.({
-                sessionId: selected.id,
-                externalId: extra.remote.externalId,
-              })
-              .catch(() => null);
-          }
-          throw err;
+      let next;
+      try {
+        next = act(selected, user, { ...b, ...extra, action }, moderator);
+        if (next) updateSession(room, next, expectedRev);
+      } catch (err) {
+        if (extra.remote?.externalId) {
+          remoteProvider
+            ?.closeSession?.({
+              sessionId: selected.id,
+              externalId: extra.remote.externalId,
+            })
+            .catch(() => null);
         }
+        throw err;
+      }
+      if (next) {
         roomSessions = roomSessions.map((s) => (s.id === next.id ? next : s));
         selected = next;
         notifyRoom(room);
@@ -1248,15 +1255,19 @@ function gateway(env, request = fetch, options = {}) {
         const reader = res.body.getReader();
         const chunks = [];
         let total = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          total += value.byteLength;
-          if (total > MAX_STATE_BYTES) {
-            await reader.cancel().catch(() => null);
-            return empty;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > MAX_STATE_BYTES) {
+              await reader.cancel().catch(() => null);
+              return empty;
+            }
+            chunks.push(value);
           }
-          chunks.push(value);
+        } finally {
+          reader.releaseLock();
         }
         text = Buffer.concat(chunks, total).toString("utf8");
       } else {
@@ -1340,6 +1351,7 @@ function gateway(env, request = fetch, options = {}) {
           `?timeout=0&set_presence=offline&filter=${inviteFilter}` +
           (syncSince ? `&since=${encodeURIComponent(syncSince)}` : "");
         const data = await get(HOMESERVER + "/_matrix/client/v3/sync" + qs);
+        if (stopped) return;
         const invites = data?.rooms?.invite || {};
         for (const [roomId, roomData] of Object.entries(invites)) {
           if (!isRoomAllowed(roomId)) continue;
@@ -1362,6 +1374,7 @@ function gateway(env, request = fetch, options = {}) {
         }
         // Retry queued invites individually so one failing room never blocks syncSince.
         for (const [roomId, entry] of inviteBackoff) {
+          if (stopped) return;
           if (entry.retryAt > now) continue;
           try {
             const res = await request(

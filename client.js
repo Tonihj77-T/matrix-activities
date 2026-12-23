@@ -104,6 +104,7 @@ let token = sessions.getItem(store),
   confirmTriggerKey = null,
   shouldFocusConfirm = false,
   pendingReturnFocusKey = null,
+  pendingOverlayTriggerKey = null,
   last = "",
   lastTurnKey = "",
   activeTableId = null,
@@ -272,7 +273,14 @@ async function run(fn) {
         if (token && !busy && !polling) {
           polling = true;
           sync("status", {}, { background: true })
-            .catch(() => null)
+            .catch((err) => {
+              if (
+                token &&
+                (err?.status === 401 || (err?.status === 403 && err?.auth))
+              ) {
+                reset();
+              }
+            })
             .finally(() => {
               polling = false;
             });
@@ -369,6 +377,10 @@ function updateExternalStageCopy() {
   if (reopenBtn) {
     reopenBtn.textContent = T("Hier wieder öffnen", "Reopen here");
   }
+  const actFrame = externalStage.querySelector("iframe.activity-frame");
+  if (actFrame) {
+    actFrame.title = T("Aktivität", "Activity");
+  }
 }
 
 function resolveTrustedCallUrl() {
@@ -390,6 +402,7 @@ function resolveTrustedCallUrl() {
 }
 
 function updateCallPane() {
+  callPane.setAttribute("aria-label", T("Anruf", "Call"));
   const trustedUrl = resolveTrustedCallUrl();
   layoutControls.replaceChildren();
   if (!trustedUrl) {
@@ -595,8 +608,9 @@ async function ensureExternalStage(t, { retry = false } = {}) {
       iframe.src = parsedUrl.href;
       iframe.sandbox =
         "allow-scripts allow-same-origin allow-forms allow-popups";
+      iframe.allow = "fullscreen";
       iframe.referrerPolicy = "no-referrer";
-      iframe.title = "Activity";
+      iframe.title = T("Aktivität", "Activity");
       const fsBtn = el(
         "button",
         T("Vollbild", "Fullscreen"),
@@ -680,6 +694,7 @@ function reset() {
   confirmTriggerKey = null;
   shouldFocusConfirm = false;
   pendingReturnFocusKey = null;
+  pendingOverlayTriggerKey = null;
   pendingChallenge = null;
   pendingHandoff = null;
   abortWait("reset");
@@ -805,7 +820,7 @@ function login() {
     const browserParams = new URLSearchParams({ roomId: room });
     if (user) browserParams.set("userId", user);
     if (requestedTableId) browserParams.set("tableId", requestedTableId);
-    if (params.has("lang")) browserParams.set("lang", de ? "de" : "en");
+    browserParams.set("lang", de ? "de" : "en");
     if (requestedCallUrl) browserParams.set("callUrl", requestedCallUrl);
     const a = el("a", T("Browser öffnen", "Open browser"), widgetRow);
     a.href = "/?" + browserParams.toString();
@@ -1135,9 +1150,7 @@ function draw() {
         "compact primary handoff-link",
       );
       const handoffUrl = new URL("/", location.origin);
-      if (params.has("lang")) {
-        handoffUrl.searchParams.set("lang", de ? "de" : "en");
-      }
+      handoffUrl.searchParams.set("lang", de ? "de" : "en");
       if (requestedCallUrl) {
         const safeCall = resolveTrustedCallUrl();
         if (safeCall) handoffUrl.searchParams.set("callUrl", safeCall);
@@ -1206,7 +1219,40 @@ function draw() {
 
   const meta = t ? catalog.find((g) => g.id === t.game) : null;
 
-  if (!t || inLobby || !meta) {
+  if (t && t.unavailable && !inLobby) {
+    document.title = "Matrix Activities";
+    clearExternalStage();
+    const isHost = (t.host || t.players[0]) === user;
+    const canClose = Boolean(current.canClose ?? isHost);
+    const panel = el("div", "", root, "waiting-panel");
+    el("h1", t.game, panel);
+    el(
+      "p",
+      T(
+        "Dieses Spiel ist auf dem Server nicht mehr verfügbar. Du kannst den Tisch schließen oder zur Lobby zurückkehren.",
+        "This game is no longer available on this server. You can close this table or return to the lobby.",
+      ),
+      panel,
+      "waiting-status",
+    );
+    const actions = el("div", "", panel, "btn-group");
+    const backBtn = btn(
+      T("Zur Lobby", "Back to lobby"),
+      () => sync("status", { lobby: true }),
+      actions,
+      "compact",
+    );
+    backBtn.dataset.focusKey = "back-to-lobby";
+    if (canClose) {
+      const closeBtn = btn(
+        T("Tisch schließen", "Close table"),
+        () => sync("close"),
+        actions,
+        "danger-btn compact",
+      );
+      closeBtn.dataset.focusKey = "table-close";
+    }
+  } else if (!t || inLobby || !meta) {
     document.title = "Matrix Activities";
     clearExternalStage();
     refreshProviderHealth(catalog);
@@ -1771,11 +1817,25 @@ function draw() {
         },
         pendingPromotion,
         setPendingPromotion: (next) => {
+          if (next && !pendingPromotion) {
+            pendingOverlayTriggerKey =
+              document.activeElement?.dataset?.focusKey || null;
+          } else if (!next && pendingOverlayTriggerKey) {
+            pendingReturnFocusKey = pendingOverlayTriggerKey;
+            pendingOverlayTriggerKey = null;
+          }
           pendingPromotion = next;
           withSearchRestore(draw);
         },
         pendingSuitCard,
         setPendingSuitCard: (next) => {
+          if (next && !pendingSuitCard) {
+            pendingOverlayTriggerKey =
+              document.activeElement?.dataset?.focusKey || null;
+          } else if (!next && pendingOverlayTriggerKey) {
+            pendingReturnFocusKey = pendingOverlayTriggerKey;
+            pendingOverlayTriggerKey = null;
+          }
           pendingSuitCard = next;
           withSearchRestore(draw);
         },
@@ -1907,11 +1967,14 @@ if (window.parent !== window && params.get("widgetId")) {
     if (!candidate || candidate === "null") continue;
     try {
       const host = new URL(candidate);
-      parentOrigin =
-        host.protocol === "vector:" && host.host === "vector"
-          ? "vector://vector"
-          : host.origin;
-      break;
+      if (host.protocol === "vector:" && host.host === "vector") {
+        parentOrigin = "vector://vector";
+        break;
+      }
+      if (host.protocol === "https:") {
+        parentOrigin = host.origin;
+        break;
+      }
     } catch {
       // try next candidate
     }
@@ -1921,12 +1984,17 @@ if (window.parent !== window && params.get("widgetId")) {
 }
 
 async function pollNow() {
-  if (!token || document.hidden || busy || polling) return;
+  if (!token || document.hidden || busy || polling) return true;
   polling = true;
   try {
     await sync("status", {}, { background: true });
+    return true;
   } catch (e) {
-    if (token && (e.status === 401 || (e.status === 403 && e.auth))) reset();
+    if (token && (e.status === 401 || (e.status === 403 && e.auth))) {
+      reset();
+      return true;
+    }
+    return false;
   } finally {
     polling = false;
   }
@@ -1987,7 +2055,11 @@ async function runWaitLoop() {
         if (busy || polling) {
           await new Promise((r) => setTimeout(r, 150));
         } else {
-          await pollNow();
+          const ok = await pollNow();
+          if (!ok) {
+            retryDelay = 2500;
+            break;
+          }
           if (res?.changed && current?.roomVersion === version) {
             await new Promise((r) => setTimeout(r, 150));
           }
@@ -2056,9 +2128,13 @@ document.addEventListener("keydown", (e) => {
     withSearchRestore(draw);
   } else if (pendingPromotion) {
     pendingPromotion = null;
+    pendingReturnFocusKey = pendingOverlayTriggerKey;
+    pendingOverlayTriggerKey = null;
     withSearchRestore(draw);
   } else if (pendingSuitCard) {
     pendingSuitCard = null;
+    pendingReturnFocusKey = pendingOverlayTriggerKey;
+    pendingOverlayTriggerKey = null;
     withSearchRestore(draw);
   } else if (selected) {
     selected = null;
