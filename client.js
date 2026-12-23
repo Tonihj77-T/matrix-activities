@@ -11,11 +11,14 @@ const $ = (s) => document.querySelector(s),
   layoutControls = $("#layout-controls");
 
 const params = new URLSearchParams(location.search),
-  room = params.get("roomId") || "",
-  user = params.get("userId") || "",
   requestedCallUrl = params.get("callUrl") || "",
   callModeParam =
     params.get("mode") === "call" || location.pathname === "/call";
+let room = params.get("roomId") || "",
+  user = params.get("userId") || "",
+  requestedTableId = /^[a-zA-Z0-9-]{1,80}$/.test(params.get("tableId") || "")
+    ? params.get("tableId")
+    : "";
 
 const VALID_LAYOUTS = new Set(["split", "activity", "call"]);
 
@@ -69,7 +72,7 @@ $("#lang").onclick = () => {
 };
 
 const savedLayout = prefs.getItem("callLayout");
-const store = "session" + JSON.stringify([room, user]);
+let store = "session" + JSON.stringify([room, user]);
 let token = sessions.getItem(store),
   widget,
   ready = false,
@@ -78,6 +81,7 @@ let token = sessions.getItem(store),
   pendingPromotion = null,
   pendingSuitCard = null,
   pendingUno = false,
+  scribblOptions = { rounds: 4, drawingTime: 80 },
   pendingConfirm = null,
   pendingChallenge = null,
   pendingHandoff = null,
@@ -198,6 +202,10 @@ async function run(fn) {
       "Dieser Spielserver wird gerade in einem anderen Raum genutzt. Bitte später erneut versuchen.",
       "This game server is currently busy in another room. Try again later.",
     ]) ||
+      (e.code === "room_full" && [
+        "Maximale Anzahl gleichzeitiger Tische in diesem Raum erreicht.",
+        "Maximum number of active tables reached in this room.",
+      ]) ||
       (e.code === "popup_blocked" && [
         "Popup blockiert. Bitte Popups für diese Seite erlauben.",
         "Popup blocked. Please allow popups for this site.",
@@ -615,6 +623,7 @@ function reset() {
   pendingPromotion = null;
   pendingSuitCard = null;
   pendingUno = false;
+  scribblOptions = { rounds: 4, drawingTime: 80 };
   pendingConfirm = null;
   confirmTriggerKey = null;
   shouldFocusConfirm = false;
@@ -649,7 +658,25 @@ function reset() {
 async function enter(data) {
   token = data.token;
   pendingChallenge = null;
+  const oldStore = store;
+  if (typeof data.room === "string" && data.room) room = data.room;
+  if (typeof data.user === "string" && data.user) user = data.user;
+  if (
+    typeof data.tableId === "string" &&
+    /^[a-zA-Z0-9-]{1,80}$/.test(data.tableId)
+  ) {
+    requestedTableId = data.tableId;
+  }
+  store = "session" + JSON.stringify([room, user]);
+  if (oldStore !== store) sessions.removeItem(oldStore);
   sessions.setItem(store, token);
+  if (!widget && room && user) {
+    const u = new URL(location.href);
+    u.searchParams.set("roomId", room);
+    u.searchParams.set("userId", user);
+    if (requestedTableId) u.searchParams.set("tableId", requestedTableId);
+    history.replaceState(null, "", u.pathname + u.search);
+  }
   await sync();
   scheduleWait();
 }
@@ -721,6 +748,7 @@ function login() {
       });
     const browserParams = new URLSearchParams({ roomId: room });
     if (user) browserParams.set("userId", user);
+    if (requestedTableId) browserParams.set("tableId", requestedTableId);
     if (params.has("lang")) browserParams.set("lang", de ? "de" : "en");
     if (requestedCallUrl) browserParams.set("callUrl", requestedCallUrl);
     const a = el("a", T("Browser öffnen", "Open browser"), widgetRow);
@@ -761,8 +789,15 @@ async function sync(
   const seq = ++syncSeq;
   const t = current?.table;
   const targetLobby = extra.lobby === true || (inLobby && !extra.id);
+  const targetId =
+    extra.id ??
+    (targetLobby
+      ? undefined
+      : activeTableId ||
+        t?.id ||
+        (action === "status" ? requestedTableId : ""));
   const payload = {
-    id: extra.id ?? (targetLobby ? undefined : activeTableId || t?.id),
+    id: targetId || undefined,
     revision: extra.revision ?? t?.revision,
     ...(targetLobby && action === "status" ? { lobby: true } : {}),
     ...extra,
@@ -770,10 +805,21 @@ async function sync(
   const result = await api(action, payload);
   // Discard stale background poll response if a newer user action already ran.
   if (background && seq !== syncSeq) return;
+  if (
+    action === "create" ||
+    action === "join" ||
+    action === "close" ||
+    action === "leave" ||
+    extra.lobby === true ||
+    (action === "status" && targetId && targetId === requestedTableId)
+  ) {
+    requestedTableId = "";
+  }
 
   if (action === "create" || action === "join") {
     inLobby = false;
     activeTableId = result.table?.id || null;
+    if (mountedExternal.tableId !== activeTableId) clearExternalStage();
   } else if (action === "rematch") {
     if (result.table?.id) flipOverrides.delete(result.table.id);
     activeTableId = result.table?.id || null;
@@ -786,7 +832,7 @@ async function sync(
       inLobby = true;
       activeTableId = null;
       clearExternalStage();
-    } else if (extra.id) {
+    } else if (extra.id || (targetId && targetId === result.table.id)) {
       inLobby = false;
       activeTableId = result.table.id;
     } else if (!inLobby) {
@@ -859,6 +905,7 @@ async function sync(
     }
     if (!nextTable || nextTable.id !== prevTable?.id) {
       rulesOpen = false;
+      scribblOptions = { rounds: 4, drawingTime: 80 };
     }
     // Preserve focus & search cursor when a background update refreshes the view
     current = result;
@@ -897,19 +944,19 @@ function seatSwatchClass(gameId, seatIdx) {
   return null;
 }
 
-function refreshProviderHealth(catalog) {
+function refreshProviderHealth(catalog, { force = false } = {}) {
   if (
     !token ||
     providerHealthBusy ||
     !Array.isArray(catalog) ||
     !catalog.some((g) => g.kind === "remote") ||
-    Date.now() - providerHealthAt < 30000
+    (!force && Date.now() - providerHealthAt < 30000)
   )
     return;
   const epoch = sessionEpoch;
   providerHealthBusy = true;
   providerHealthAt = Date.now();
-  api("providers", { refresh: false })
+  api("providers", { refresh: force })
     .then((data) => {
       if (epoch !== sessionEpoch || !Array.isArray(data?.providers)) return;
       let changed = false;
@@ -921,6 +968,10 @@ function refreshProviderHealth(catalog) {
           changed = true;
         }
       }
+      if (Array.isArray(data.catalog) && current) {
+        current.catalog = data.catalog;
+        changed = true;
+      }
       if (changed && current && (!current.table || inLobby)) {
         withSearchRestore(draw);
       }
@@ -931,11 +982,16 @@ function refreshProviderHealth(catalog) {
     });
 }
 
-function addCopyRoomLinkBtn(parent) {
+function addCopyRoomLinkBtn(parent, tableId = null) {
+  const targetRoom = current?.room || room;
   const link = new URL("/", location.origin);
-  link.searchParams.set("roomId", room);
+  if (targetRoom) link.searchParams.set("roomId", targetRoom);
+  if (tableId) link.searchParams.set("tableId", tableId);
+  const label = tableId
+    ? T("Tischlink kopieren", "Copy table link")
+    : T("Raumlink kopieren", "Copy room link");
   btn(
-    T("Raumlink kopieren", "Copy room link"),
+    label,
     async () => {
       try {
         if (navigator.clipboard?.writeText) {
@@ -960,7 +1016,7 @@ function addCopyRoomLinkBtn(parent) {
       }
       ta.remove();
       if (ok) setNotice("Link kopiert", "Link copied");
-      else setNotice("Raumlink: " + link.href, "Room link: " + link.href);
+      else setNotice("Link: " + link.href, "Link: " + link.href);
     },
     parent,
   );
@@ -983,7 +1039,9 @@ function draw() {
     btn(
       T("Im Browser fortsetzen", "Continue in browser"),
       async () => {
-        const { code } = await api("handoff");
+        const handoffBody =
+          activeTableId && !inLobby ? { tableId: activeTableId } : {};
+        const { code } = await api("handoff", handoffBody);
         pendingHandoff = { code, expiresAt: Date.now() + 60000 };
         if (handoffTimer) clearTimeout(handoffTimer);
         handoffTimer = setTimeout(() => {
@@ -1086,6 +1144,19 @@ function draw() {
         ...tables.flatMap((item) => [item.host, ...(item.players || [])]),
         user,
       ]);
+      const sortedTables = [...tables].sort((a, b) => {
+        const rank = (item) =>
+          item.yourTurn || item.unoAlert
+            ? 0
+            : item.joined && !item.finished
+              ? 1
+              : !item.started
+                ? 2
+                : !item.finished
+                  ? 3
+                  : 4;
+        return rank(a) - rank(b);
+      });
       const sec = el("section", "", root, "lobby-section");
       el(
         "h2",
@@ -1096,13 +1167,15 @@ function draw() {
         sec,
       );
       const list = el("div", "", sec, "tables-list");
-      for (const item of tables) {
+      for (const item of sortedTables) {
         const itemMeta = catalog.find((g) => g.id === item.game);
         const card = el(
           "div",
           "",
           list,
-          "table-card" + (item.joined ? " joined" : ""),
+          "table-card" +
+            (item.joined ? " joined" : "") +
+            (item.yourTurn || item.unoAlert ? " is-your-turn" : ""),
         );
         const lead = el("div", "", card, "table-card-lead");
         const iconWrap = el("span", "", lead, "game-icon-box");
@@ -1114,6 +1187,16 @@ function draw() {
           itemMeta ? T(itemMeta.title.de, itemMeta.title.en) : item.game,
           titleRow,
         );
+        if (item.yourTurn) {
+          el(
+            "span",
+            T("Du bist dran", "Your turn"),
+            titleRow,
+            "badge turn-badge",
+          );
+        } else if (item.unoAlert) {
+          el("span", "UNO!", titleRow, "badge uno-badge");
+        }
         el(
           "span",
           item.finished
@@ -1201,6 +1284,24 @@ function draw() {
     search.setAttribute("aria-label", search.placeholder);
     search.value = catalogSearch;
 
+    if ([...providerHealth.values()].some((ready) => ready === false)) {
+      const retryRow = el("div", "", catSec, "provider-retry");
+      el(
+        "small",
+        T(
+          "Ein oder mehrere externe Anbieter sind gerade nicht erreichbar.",
+          "One or more external providers are currently unreachable.",
+        ),
+        retryRow,
+      );
+      btn(
+        T("Erneut prüfen", "Retry check"),
+        () => refreshProviderHealth(catalog, { force: true }),
+        retryRow,
+        "compact ghost-btn",
+      );
+    }
+
     const grid = el("section", "", catSec, "catalog");
     for (const g of catalog) {
       if (categoryFilter !== "all" && g.category !== categoryFilter) continue;
@@ -1242,7 +1343,9 @@ function draw() {
     }
     const empty = el(
       "p",
-      T("Keine Treffer in dieser Kategorie.", "No matches in this category."),
+      categoryFilter === "all"
+        ? T("Keine passenden Spiele gefunden.", "No matching games found.")
+        : T("Keine Treffer in dieser Kategorie.", "No matches in this category."),
       catSec,
       "empty-state",
     );
@@ -1340,7 +1443,7 @@ function draw() {
         ensureExternalStage(t);
         if (lateJoin && t.players.length < max) {
           const shareRow = el("div", "", root, "btn-group");
-          addCopyRoomLinkBtn(shareRow);
+          addCopyRoomLinkBtn(shareRow, t.id);
         }
       } else {
         clearExternalStage();
@@ -1376,6 +1479,54 @@ function draw() {
         waitBox,
         "waiting-status",
       );
+      const isScribbl =
+        isHost &&
+        !t.started &&
+        kind === "remote" &&
+        t.game.startsWith("scribbl-");
+      if (isScribbl) {
+        const optsBox = el("div", "", waitBox, "scribbl-options");
+        const roundGroup = el("div", "", optsBox, "option-group");
+        el("small", T("Runden", "Rounds"), roundGroup);
+        const roundRow = el("div", "", roundGroup, "option-row");
+        for (const rVal of [2, 4, 6]) {
+          const rb = el(
+            "button",
+            String(rVal),
+            roundRow,
+            "compact" + (scribblOptions.rounds === rVal ? " active" : ""),
+          );
+          rb.type = "button";
+          rb.setAttribute(
+            "aria-pressed",
+            String(scribblOptions.rounds === rVal),
+          );
+          rb.onclick = () => {
+            scribblOptions.rounds = rVal;
+            withSearchRestore(draw);
+          };
+        }
+        const timeGroup = el("div", "", optsBox, "option-group");
+        el("small", T("Zeichenzeit", "Draw time"), timeGroup);
+        const timeRow = el("div", "", timeGroup, "option-row");
+        for (const tVal of [60, 80, 120]) {
+          const tb = el(
+            "button",
+            tVal + " s",
+            timeRow,
+            "compact" + (scribblOptions.drawingTime === tVal ? " active" : ""),
+          );
+          tb.type = "button";
+          tb.setAttribute(
+            "aria-pressed",
+            String(scribblOptions.drawingTime === tVal),
+          );
+          tb.onclick = () => {
+            scribblOptions.drawingTime = tVal;
+            withSearchRestore(draw);
+          };
+        }
+      }
       const waitActions = el("div", "", waitBox, "btn-group");
       if (i < 0 && !t.started && t.players.length < max) {
         const joinBtn = btn(
@@ -1389,7 +1540,8 @@ function draw() {
       if (isHost && !t.started && t.players.length >= min) {
         const startBtn = btn(
           T("Starten", "Start"),
-          () => sync("start"),
+          () =>
+            sync("start", isScribbl ? { options: { ...scribblOptions } } : {}),
           waitActions,
           "primary",
         );
@@ -1433,7 +1585,7 @@ function draw() {
         annBtn.dataset.focusKey = "table-announce";
       }
       if (activeSeat) {
-        addCopyRoomLinkBtn(waitActions);
+        addCopyRoomLinkBtn(waitActions, t.id);
       }
     } else {
       clearExternalStage();
@@ -1721,6 +1873,10 @@ async function runWaitLoop() {
         const res = await api("wait", { version }, controller.signal);
         clearTimeout(timeout);
         if (epoch !== sessionEpoch || !token || document.hidden) break;
+        if (res?.replaced) {
+          retryDelay = 1500;
+          break;
+        }
         if (busy || polling) {
           await new Promise((r) => setTimeout(r, 150));
         } else {

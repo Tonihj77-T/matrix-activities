@@ -23,7 +23,7 @@ function adapt(id, version, manifest, load) {
       reconnect: true,
       leaveWithoutAbort: true,
       persistence: "gateway",
-      spectators: false,
+      spectators: true,
     },
     listGames: () => entries,
     health: () => ({ ready: true, version }),
@@ -260,7 +260,7 @@ function adapt(id, version, manifest, load) {
     spectatorView(game, state) {
       const { renderer } = metadata.get(game);
       if (renderer === "uno") {
-        const view = this.playerView(game, state, 0);
+        const view = this.playerView(game, state, -1);
         return {
           currentPlayer: view.currentPlayer,
           winner: view.winner,

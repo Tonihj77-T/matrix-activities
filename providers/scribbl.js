@@ -85,12 +85,20 @@ function createScribblProvider(config, request = fetch) {
       }).catch(() => null);
       return { ready: Boolean(root?.ok), version };
     },
-    async createSession({ gameId, hostUser }) {
+    async createSession({ gameId, hostUser, options = {} }) {
       const spec = byId.get(gameId) || entries[0];
+      const rawTime = Number(options?.drawingTime);
+      const drawingTime = Number.isFinite(rawTime)
+        ? Math.min(180, Math.max(30, Math.round(rawTime)))
+        : defaults.drawingTime;
+      const rawRounds = Number(options?.rounds);
+      const rounds = Number.isFinite(rawRounds)
+        ? Math.min(10, Math.max(1, Math.round(rawRounds)))
+        : defaults.rounds;
       const form = new URLSearchParams({
         language: spec.language,
-        drawing_time: String(defaults.drawingTime),
-        rounds: String(defaults.rounds),
+        drawing_time: String(drawingTime),
+        rounds: String(rounds),
         max_players: String(spec.max),
         public: "false",
         clients_per_ip_limit: String(spec.max),

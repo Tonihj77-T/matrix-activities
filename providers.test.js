@@ -259,3 +259,29 @@ test("GameNest isolates local IDs, retains validated mappings and requires confi
   ])
     await assert.rejects(start);
 });
+
+test("Scribble.rs clamps custom rounds and drawingTime options safely", async () => {
+  let seenBody = "";
+  const providers = loadProviders(
+    {
+      SCRIBBL_URL: "https://scribbl.example.org",
+      SCRIBBL_UPSTREAM: "http://scribbl.internal",
+    },
+    async (_url, opts) => {
+      seenBody = String(opts.body || "");
+      return new Response("", {
+        status: 302,
+        headers: { location: "/ssrEnterLobby/clamped-room" },
+      });
+    },
+  );
+  const sc = registry(providers).get("scribbl-de").provider;
+  await sc.createSession({
+    gameId: "scribbl-de",
+    options: { rounds: 99, drawingTime: 5 },
+  });
+  const form = new URLSearchParams(seenBody);
+  assert.equal(form.get("rounds"), "10");
+  assert.equal(form.get("drawing_time"), "30");
+  assert.equal(form.get("public"), "false");
+});

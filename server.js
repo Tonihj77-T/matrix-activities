@@ -476,7 +476,12 @@ function gateway(env, request = fetch, options = {}) {
       const { n } = db
         .prepare("SELECT count(*) AS n FROM sessions WHERE room=? AND expiry>?")
         .get(room, Date.now());
-      check(n < maxTables, 409);
+      if (n >= maxTables) {
+        throw Object.assign(new Error("Room table limit reached"), {
+          status: 409,
+          code: "room_full",
+        });
+      }
       db.prepare(
         "INSERT INTO sessions(id, room, data, revision, expiry) VALUES(?,?,?,?,?)",
       ).run(t.id, room, JSON.stringify(t), t.revision, Date.now() + 7200000);
@@ -603,7 +608,7 @@ function gateway(env, request = fetch, options = {}) {
         await res.body?.cancel?.().catch(() => null);
         return false;
       }
-      const p = await res.json();
+      const p = await readBoundedJson(res);
       const val = (p.users?.[user] ?? p.users_default ?? 0) >= (p.kick ?? 50);
       setBounded(modCache, cacheKey, { time: Date.now(), val });
       return val;
@@ -667,7 +672,10 @@ function gateway(env, request = fetch, options = {}) {
       if (powersRes.ok) {
         powers = await readBoundedJson(powersRes);
       } else if (powersRes.status !== 404) {
+        await powersRes.body?.cancel?.().catch(() => null);
         check(false, powersRes.status === 403 ? 403 : 502);
+      } else {
+        await powersRes.body?.cancel?.().catch(() => null);
       }
       const threshold =
         powers.events?.["m.room.message"] ?? powers.events_default ?? 0;
@@ -685,6 +693,7 @@ function gateway(env, request = fetch, options = {}) {
       check(active && active.data === JSON.stringify(t), 409);
       const link = new URL("/", ORIGIN);
       link.searchParams.set("roomId", room);
+      link.searchParams.set("tableId", t.id);
       const gameEntry = games.catalog.find((g) => g.id === t.game);
       check(gameEntry, 409);
       const sent = await request(
@@ -787,7 +796,7 @@ function gateway(env, request = fetch, options = {}) {
       return login({ user, room, join });
     }
     if (action === "redeem") {
-      const { source, ...data } = lookup("handoff", b.code, true);
+      const { source, tableId, ...data } = lookup("handoff", b.code, true);
       if ((await members(data.room, true)).get(data.user) !== data.join)
         authFail(403);
       check(
@@ -798,7 +807,7 @@ function gateway(env, request = fetch, options = {}) {
           .get(source, Date.now()),
         401,
       );
-      return login(data);
+      return { ...login(data), ...(tableId ? { tableId } : {}) };
     }
 
     const data = lookup("session", key),
@@ -825,12 +834,12 @@ function gateway(env, request = fetch, options = {}) {
       }
       const sessKey = hash(key);
       const prevWaiter = sessionWaiters.get(sessKey);
-      if (prevWaiter) prevWaiter(false);
+      if (prevWaiter) prevWaiter(false, true);
       return new Promise((resolve) => {
         let done = false;
         let waitTimer = null;
         const onClose = () => finish(false);
-        const finish = (changed) => {
+        const finish = (changed, replaced = false) => {
           if (done) return;
           done = true;
           if (waitTimer) clearTimeout(waitTimer);
@@ -843,7 +852,11 @@ function gateway(env, request = fetch, options = {}) {
           if (sessionWaiters.get(sessKey) === finish) {
             sessionWaiters.delete(sessKey);
           }
-          resolve({ changed, version: getRoomVersion(room) });
+          resolve({
+            changed,
+            ...(replaced ? { replaced: true } : {}),
+            version: getRoomVersion(room),
+          });
         };
         waitTimer = setTimeout(() => finish(false), 8000);
         waitTimer.unref();
@@ -858,8 +871,19 @@ function gateway(env, request = fetch, options = {}) {
       });
     }
 
-    if (action === "handoff")
-      return { code: issue("handoff", { ...data, source: hash(key) }, 60) };
+    if (action === "handoff") {
+      const tableId =
+        typeof b.tableId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(b.tableId)
+          ? b.tableId
+          : null;
+      return {
+        code: issue(
+          "handoff",
+          { ...data, source: hash(key), ...(tableId ? { tableId } : {}) },
+          60,
+        ),
+      };
+    }
 
     if (action === "providers") {
       const now = Date.now();
@@ -889,11 +913,23 @@ function gateway(env, request = fetch, options = {}) {
       check(adapter && adapter.entry.kind === "remote", 400);
       const seat = selected.players.indexOf(user);
       check(seat >= 0, 403);
+      const localOf = (mxid) =>
+        typeof mxid === "string" && mxid.startsWith("@") && mxid.includes(":")
+          ? mxid.slice(1, mxid.indexOf(":"))
+          : String(mxid || "");
+      const userLocal = localOf(user);
+      const collided =
+        selected.players.filter((p) => localOf(p) === userLocal).length > 1;
+      const displayName =
+        collided && user.startsWith("@") && user.includes(":")
+          ? `${userLocal} (${user.slice(user.indexOf(":") + 1)})`
+          : userLocal;
       const launch = await adapter.provider.issueLaunch({
         sessionId: selected.id,
         externalId: selected.remote.externalId,
         gameId: selected.game,
         userId: user,
+        displayName,
         seat,
         role:
           (selected.host || selected.players[0]) === user ? "host" : "player",
@@ -1109,6 +1145,7 @@ function gateway(env, request = fetch, options = {}) {
         },
       );
       if (!res.ok) {
+        await res.body?.cancel?.().catch(() => null);
         return empty;
       }
       const len = Number(res.headers?.get?.("content-length") || 0);
@@ -1186,6 +1223,7 @@ function gateway(env, request = fetch, options = {}) {
   let syncSince = "";
   let pollingInvites = false;
   const inviteBackoff = new Map();
+  const declinedInvites = new Map();
   if (autoAcceptInvites) {
     const inviteFilter = encodeURIComponent(
       JSON.stringify({
@@ -1205,6 +1243,9 @@ function gateway(env, request = fetch, options = {}) {
       pollingInvites = true;
       try {
         const now = Date.now();
+        for (const [roomId, exp] of declinedInvites) {
+          if (exp <= now) declinedInvites.delete(roomId);
+        }
         const qs =
           `?timeout=0&set_presence=offline&filter=${inviteFilter}` +
           (syncSince ? `&since=${encodeURIComponent(syncSince)}` : "");
@@ -1222,6 +1263,7 @@ function gateway(env, request = fetch, options = {}) {
           );
           if (!inviteEvent?.sender) continue;
           const accept = isInviterAllowed(inviteEvent.sender);
+          if (!accept && (declinedInvites.get(roomId) || 0) > now) continue;
           inviteBackoff.set(roomId, {
             accept,
             retryAt: 0,
@@ -1248,17 +1290,13 @@ function gateway(env, request = fetch, options = {}) {
                 signal: AbortSignal.timeout(5000),
               },
             );
+            await res.body?.cancel?.().catch(() => null);
             if (res.ok) {
+              inviteBackoff.delete(roomId);
               if (entry.accept) {
                 await setupWidget(roomId);
-                inviteBackoff.delete(roomId);
               } else {
-                // Keep cooldown after declining to avoid repeated leave loops.
-                inviteBackoff.set(roomId, {
-                  accept: false,
-                  retryAt: Date.now() + 300000,
-                  attempts: 1,
-                });
+                setBounded(declinedInvites, roomId, Date.now() + 300000);
               }
             } else if (
               res.status >= 400 &&
@@ -1403,6 +1441,13 @@ function gateway(env, request = fetch, options = {}) {
         body: readFileSync(__dirname + "/public/style.css"),
       },
     ],
+    [
+      "/favicon.svg",
+      {
+        mime: "image/svg+xml",
+        body: readFileSync(__dirname + "/public/favicon.svg"),
+      },
+    ],
   ]);
 
   const frameAncestors = origins.length ? origins.join(" ") : "'none'";
@@ -1477,9 +1522,11 @@ function gateway(env, request = fetch, options = {}) {
           ? '{"error":"auth"}'
           : e.code === "occupied"
             ? '{"error":"occupied"}'
-            : e.code === "challenge_missing"
-              ? '{"error":"challenge_missing"}'
-              : "{}",
+            : e.code === "room_full"
+              ? '{"error":"room_full"}'
+              : e.code === "challenge_missing"
+                ? '{"error":"challenge_missing"}'
+                : "{}",
       );
     }
   });

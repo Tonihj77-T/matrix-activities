@@ -143,6 +143,15 @@ module.exports = {
       }
       skipLeftTurns(s);
     }
+    if (
+      s.winner === null &&
+      s.game.phase === "playing" &&
+      !hasStockOrRecycle(s.game) &&
+      (s.consecutiveEmptyPasses || 0) > 0 &&
+      s.consecutiveEmptyPasses >= activeSeats(s).length
+    ) {
+      resolveEmptyStock(s);
+    }
   },
   passAbandoned(s, seat) {
     if (s.winner !== null || s.currentPlayer !== seat) return false;
@@ -165,7 +174,12 @@ module.exports = {
     );
     const left = isSeatLeft(s, i);
     const safeLegal = left
-      ? { initialSuitChoices: [], playOptions: [], canDraw: false }
+      ? {
+          initialSuitChoices: [],
+          playOptions: [],
+          canDraw: false,
+          canPassEmpty: false,
+        }
       : {
           ...legalActions,
           canPassEmpty:

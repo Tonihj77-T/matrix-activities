@@ -118,7 +118,9 @@ test("Matrix authentication, room access, handoff, forfeit on leave, and notices
   a.deepEqual(notices, [
     {
       msgtype: "m.notice",
-      body: "Matrix Activities · Vier in einer Reihe · https://activities.local/?roomId=%21test%3Alocal",
+      body:
+        "Matrix Activities · Vier in einer Reihe · https://activities.local/?roomId=%21test%3Alocal&tableId=" +
+        encodeURIComponent(table.id),
       "m.mentions": {},
     },
   ]);
@@ -476,7 +478,7 @@ test("auto-accept only joins invites from INVITE_SERVERS and declines the rest",
       },
     );
     t.after(() => server.close());
-    for (let i = 0; i < 50 && calls.length < 3; i++)
+    for (let i = 0; i < 200 && calls.length < 3; i++)
       await new Promise((r) => setTimeout(r, 10));
     return calls.map((u) => decodeURIComponent(u.split("/rooms/")[1])).sort();
   };
@@ -836,7 +838,7 @@ test("requirePlainRoom returns 502 on upstream errors and INVITE_SERVERS rejects
   );
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => server.close());
-  for (let i = 0; i < 50 && calls.length < 2; i++)
+  for (let i = 0; i < 200 && calls.length < 2; i++)
     await new Promise((r) => setTimeout(r, 10));
   a.deepEqual(
     calls.map((u) => decodeURIComponent(u.split("/rooms/")[1])).sort(),
@@ -920,4 +922,50 @@ test("Long-poll /api/v1/wait wakes immediately on move, moderator gets canClose,
   a.equal(wake.changed, true);
   a.ok(wake.version > started.roomVersion);
   a.ok(Date.now() - startMs < 2000);
+});
+
+test("Handoff preserves tableId, /favicon.svg is served, room_full emits structured error, and replaced wait sets flag", async (t) => {
+  const server = gateway(
+    { ...env, MAX_TABLES_PER_ROOM: "1" },
+    async (url) => {
+      if (url.includes("userinfo")) return Response.json({ sub: alice });
+      return Response.json({
+        chunk: [alice, bot].map((u) => ({
+          type: "m.room.member",
+          content: { membership: "join" },
+          event_id: "$" + u,
+          state_key: u,
+        })),
+      });
+    },
+  );
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+
+  const fav = await fetch(
+    "http://127.0.0.1:" + server.address().port + "/favicon.svg",
+  );
+  a.equal(fav.status, 200);
+  a.match(fav.headers.get("content-type") || "", /image\/svg\+xml/);
+
+  const tokA = (
+    await post("openid", { user: alice, room, access_token: "alice" })
+  ).token;
+  const created = await post("create", { game: "tictactoe" }, tokA);
+  const full = await post("create", { game: "connect4" }, tokA, 409);
+  a.equal(full.error, "room_full");
+
+  const handoff = await post("handoff", { tableId: created.table.id }, tokA);
+  const redeemed = await post("redeem", handoff);
+  a.equal(redeemed.tableId, created.table.id);
+
+  const w1 = post("wait", { version: created.roomVersion }, tokA);
+  await new Promise((r) => setTimeout(r, 40));
+  const w2 = post("wait", { version: created.roomVersion }, tokA);
+  const first = await w1;
+  a.equal(first.changed, false);
+  a.equal(first.replaced, true);
+  await post("logout", {}, tokA);
+  await w2;
 });

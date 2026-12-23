@@ -142,8 +142,8 @@ const RULES_COPY = {
     "Take turns placing X or O. Get three in a row to win.",
   ],
   eights: [
-    "Lege dieselbe Farbe oder denselben Wert. Eine Acht gilt als Joker und lässt dich die nächste Farbe bestimmen.",
-    "Match the top card's suit or rank. Play an Eight to change the active suit.",
+    "Lege dieselbe Farbe oder denselben Wert. Eine Acht gilt als Joker und lässt dich die nächste Farbe bestimmen. Ist der Stapel leer, wird gepasst und die niedrigste Strafpunktzahl gewinnt (Acht = 50, Bild = 10).",
+    "Match the top card's suit or rank. Play an Eight to change the active suit. When the stock is empty, players pass and the lowest penalty score wins (Eight = 50, face card = 10).",
   ],
   oldmaid: [
     "Gleiche Kartenwerte bilden automatisch Paare und werden abgelegt. Wer am Ende allein den Joker hält, verliert.",
@@ -292,10 +292,30 @@ function renderShedding(ctx) {
     pendingSuitCard,
     setPendingSuitCard,
   } = ctx;
+  const formatName = ctx.nameOf || makeNameFormatter(t.players || []);
+  const leftSet = new Set(t.left || []);
   const suitNames = de ? SUIT_NAMES.de : SUIT_NAMES.en;
   const table = make("div", "", container, "card-table");
 
   renderOpponentsStrip(table, t, s, seat, ctx);
+
+  if (s.winner !== null && !s.forfeit && Array.isArray(s.scores)) {
+    const labelOf = (p, idx) =>
+      formatName(p) +
+      (leftSet.has(p) ? T(" (verlassen)", " (left)") : "") +
+      ": " +
+      (s.scores[idx] ?? 0);
+    const breakdown = t.players.map((p, idx) => labelOf(p, idx)).join(", ");
+    const scoreBar = make(
+      "div",
+      (s.winner === -1
+        ? T("Strafpunkte (Unentschieden): ", "Penalty points (draw): ")
+        : T("Strafpunkte: ", "Penalty points: ")) + breakdown,
+      table,
+      "uno-score-banner",
+    );
+    scoreBar.setAttribute("role", "status");
+  }
 
   // Center table: Draw pile + Discard pile + Active suit badge
   const center = make("div", "", table, "card-center-area");
@@ -303,6 +323,16 @@ function renderShedding(ctx) {
   // Draw pile
   const drawWrap = make("div", "", center, "pile-slot");
   const canDraw = Boolean(turn && s.legalActions?.canDraw);
+  const canPassEmpty = Boolean(turn && s.legalActions?.canPassEmpty);
+  const stockCount = s.stockCount ?? 0;
+  const recyclableCount = s.recyclableCount ?? 0;
+  const isReshuffle = stockCount === 0 && recyclableCount > 0;
+  const shownStock = isReshuffle ? recyclableCount : stockCount;
+  const stockLabel = isReshuffle
+    ? T("Mischen", "Reshuffle") + " (" + recyclableCount + ")"
+    : stockCount === 0
+      ? T("Leer", "Empty")
+      : T("Stapel", "Stock") + " (" + stockCount + ")";
   const drawBtn = make(
     "button",
     "",
@@ -312,18 +342,13 @@ function renderShedding(ctx) {
   drawBtn.type = "button";
   drawBtn.dataset.focusKey = "eights-draw";
   drawBtn.disabled = !canDraw;
-  buildCardBack(drawBtn, String(s.stockCount));
+  buildCardBack(drawBtn, String(shownStock));
   drawBtn.setAttribute(
     "aria-label",
-    T("Karte ziehen", "Draw card") + " (" + s.stockCount + ")",
+    T("Karte ziehen", "Draw card") + " (" + shownStock + ")",
   );
   if (canDraw) drawBtn.onclick = () => onMove({ draw: true });
-  make(
-    "span",
-    T("Stapel", "Stock") + " (" + s.stockCount + ")",
-    drawWrap,
-    "pile-caption",
-  );
+  make("span", stockLabel, drawWrap, "pile-caption");
 
   // Discard pile
   const discardWrap = make("div", "", center, "pile-slot");
@@ -454,6 +479,16 @@ function renderShedding(ctx) {
       drawTextBtn.type = "button";
       drawTextBtn.dataset.focusKey = "eights-draw-btn";
       drawTextBtn.onclick = () => onMove({ draw: true });
+    } else if (canPassEmpty) {
+      const passBtn = make(
+        "button",
+        T("Passen (Stapel leer)", "Pass (deck empty)"),
+        handHeader,
+        "compact primary",
+      );
+      passBtn.type = "button";
+      passBtn.dataset.focusKey = "eights-pass";
+      passBtn.onclick = () => onMove({ draw: true });
     }
 
     const handGrid = make("div", "", handSection, "card-hand");
@@ -810,6 +845,9 @@ function renderChessLike(ctx) {
       "status-pill",
     );
   }
+  if (Number.isInteger(s.moveCount) && s.moveCount > 0) {
+    make("span", T("Züge: ", "Moves: ") + s.moveCount, hints, "status-pill");
+  }
   const flipBtn = make(
     "button",
     T("Brett drehen", "Flip board"),
@@ -854,14 +892,30 @@ function renderChessLike(ctx) {
     }
   }
 
+  let chessMatDiff = 0;
+  if (isChess && Array.isArray(s.board)) {
+    const vals = { Q: 9, R: 5, B: 3, N: 3, P: 1 };
+    for (const row of s.board) {
+      for (const cell of row) {
+        if (cell && vals[cell.type]) {
+          chessMatDiff += cell.side === 0 ? vals[cell.type] : -vals[cell.type];
+        }
+      }
+    }
+  }
+  const renderCapturedRow = (capturerSide) => {
+    const capRow = make("div", "", stage, "captured-row");
+    const list = s.captured[capturerSide] || [];
+    for (const piece of list) {
+      capRow.append(chessPieceSvg(piece, 1 - capturerSide, "cap-piece-svg"));
+    }
+    const adv = capturerSide === 0 ? chessMatDiff : -chessMatDiff;
+    if (adv > 0) make("span", "+" + adv, capRow, "mat-adv");
+  };
+
   // Captured pieces bar for chess
   if (isChess && Array.isArray(s.captured)) {
-    const topSide = flipped ? 0 : 1;
-    const capRow = make("div", "", stage, "captured-row");
-    const list = s.captured[topSide] || [];
-    for (const piece of list) {
-      capRow.append(chessPieceSvg(piece, 1 - topSide, "cap-piece-svg"));
-    }
+    renderCapturedRow(flipped ? 0 : 1);
   }
 
   // Board frame
@@ -991,12 +1045,7 @@ function renderChessLike(ctx) {
 
   // Bottom captured pieces for chess
   if (isChess && Array.isArray(s.captured)) {
-    const botSide = flipped ? 1 : 0;
-    const capRow = make("div", "", stage, "captured-row");
-    const list = s.captured[botSide] || [];
-    for (const piece of list) {
-      capRow.append(chessPieceSvg(piece, 1 - botSide, "cap-piece-svg"));
-    }
+    renderCapturedRow(flipped ? 1 : 0);
   }
 
   renderRulesHint(gameId, container, ctx);
@@ -1420,7 +1469,9 @@ function renderUno(ctx) {
   const shownStock = isReshuffle ? recyclableCount : stockCount;
   const drawLabel = isReshuffle
     ? T("Mischen", "Reshuffle") + " (" + recyclableCount + ")"
-    : T("Stapel", "Stock") + " (" + stockCount + ")";
+    : stockCount === 0
+      ? T("Leer", "Empty")
+      : T("Stapel", "Stock") + " (" + stockCount + ")";
   const drawBtn = make(
     "button",
     "",

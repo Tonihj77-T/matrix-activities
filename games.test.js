@@ -902,3 +902,60 @@ test("spectatorView exposes public state with zero private leaks while default v
     }
   }
 });
+
+test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights resolves empty stock when a player leaves", () => {
+  const { summary, registry } = require("./games");
+  a.equal(registry.getProvider("builtin").capabilities.spectators, true);
+  a.equal(registry.getProvider("crazy-eights").capabilities.spectators, true);
+
+  let u = act(null, "a", { action: "create", game: "uno" });
+  u = act(u, "b", { id: u.id, revision: u.revision, action: "join" });
+  u = act(u, "a", { id: u.id, revision: u.revision, action: "start" });
+  u.state.currentPlayer = 0;
+  u.state.unoVulnerable = 1;
+  a.equal(summary(u, "a").yourTurn, true);
+  a.equal(summary(u, "b").yourTurn, false);
+  a.equal(summary(u, "a").unoAlert, true);
+  a.equal(summary(u, "b").unoAlert, false);
+  a.equal(summary(u, "spectator").yourTurn, false);
+  a.equal(summary(u, "spectator").unoAlert, false);
+
+  let e8 = act(null, "a", { action: "create", game: "eights" });
+  e8 = act(e8, "b", { id: e8.id, revision: e8.revision, action: "join" });
+  e8 = act(e8, "c", { id: e8.id, revision: e8.revision, action: "join" });
+  e8 = act(e8, "a", { id: e8.id, revision: e8.revision, action: "start" });
+  e8.state.game = {
+    ...e8.state.game,
+    phase: "playing",
+    activePlayerId: "0",
+    deck: {
+      ...e8.state.game.deck,
+      zones: {
+        ...e8.state.game.deck.zones,
+        draw: [],
+        discard: [{ id: "top", suit: "hearts", rank: 5 }],
+        "hand:0": [{ id: "c0", suit: "spades", rank: 9 }],
+        "hand:1": [{ id: "c1", suit: "clubs", rank: 2 }],
+        "hand:2": [{ id: "c2", suit: "diamonds", rank: 7 }],
+      },
+    },
+  };
+  e8.state.currentPlayer = 0;
+  e8.state.consecutiveEmptyPasses = 0;
+  e8 = act(e8, "a", {
+    id: e8.id,
+    revision: e8.revision,
+    action: "move",
+    draw: true,
+  });
+  e8 = act(e8, "b", {
+    id: e8.id,
+    revision: e8.revision,
+    action: "move",
+    draw: true,
+  });
+  a.equal(e8.state.winner, null);
+  e8 = act(e8, "c", { id: e8.id, revision: e8.revision, action: "leave" });
+  a.equal(e8.state.winner, 1);
+  a.deepEqual(view(e8, "b").state.scores, [9, 2, 7]);
+});
