@@ -608,7 +608,6 @@ async function ensureExternalStage(t, { retry = false } = {}) {
       iframe.src = parsedUrl.href;
       iframe.sandbox =
         "allow-scripts allow-same-origin allow-forms allow-popups";
-      iframe.allow = "fullscreen";
       iframe.referrerPolicy = "no-referrer";
       iframe.title = T("Aktivität", "Activity");
       const fsBtn = el(
