@@ -1,3 +1,5 @@
+const { readBoundedJson } = require("./bounded-read");
+
 // Provision only the configured state key. A tombstone counts as an admin decision.
 async function installWidget(
   { HOMESERVER, BOT_TOKEN, ORIGIN },
@@ -22,13 +24,14 @@ async function installWidget(
     });
   const current = await call("GET");
   if (current.ok) {
-    await current.body?.cancel();
+    await current.body?.cancel?.().catch(() => null);
     return "existing";
   }
-  if (
-    current.status !== 404 ||
-    (await current.json()).errcode !== "M_NOT_FOUND"
-  )
+  if (current.status !== 404) {
+    await current.body?.cancel?.().catch(() => null);
+    throw Error("Widget state unavailable");
+  }
+  if ((await readBoundedJson(current, 65536)).errcode !== "M_NOT_FOUND")
     throw Error("Widget state unavailable");
   const result = await call("PUT", {
     type: "m.custom",
@@ -39,7 +42,11 @@ async function installWidget(
       "/widget?widgetId=$matrix_widget_id&roomId=$matrix_room_id&userId=$matrix_user_id",
     data: {},
   });
-  if (!result.ok || !(await result.json()).event_id)
+  if (!result.ok) {
+    await result.body?.cancel?.().catch(() => null);
+    throw Error("Widget creation rejected");
+  }
+  if (!(await readBoundedJson(result, 65536)).event_id)
     throw Error("Widget creation rejected");
   return "created";
 }

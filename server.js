@@ -1,5 +1,6 @@
 const { createServer } = require("node:http"),
   { readFileSync } = require("node:fs"),
+  { isIP } = require("node:net"),
   { DatabaseSync } = require("node:sqlite"),
   { createHash, randomBytes } = require("node:crypto");
 const { runtime } = require("./games");
@@ -8,6 +9,44 @@ const { createDiscovery } = require("./discovery");
 
 const hash = (x) => createHash("sha256").update(x).digest("hex"),
   secret = () => randomBytes(32).toString("base64url");
+
+function normalizeLimitIp(rawIp) {
+  if (typeof rawIp !== "string") return "unknown";
+  const ip = rawIp.trim().split("%")[0];
+  const kind = isIP(ip);
+  if (kind === 4) return ip;
+  if (kind !== 6) return ip || "unknown";
+  let work = ip.toLowerCase();
+  const lastColon = work.lastIndexOf(":");
+  const tail = work.slice(lastColon + 1);
+  if (tail.includes(".") && isIP(tail) === 4) {
+    const octets = tail.split(".").map(Number);
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    work = work.slice(0, lastColon + 1) + hi + ":" + lo;
+  }
+  const halves = work.split("::");
+  let groups;
+  if (halves.length === 2) {
+    const left = halves[0] ? halves[0].split(":") : [];
+    const right = halves[1] ? halves[1].split(":") : [];
+    const missing = Math.max(0, 8 - left.length - right.length);
+    groups = [...left, ...Array(missing).fill("0"), ...right];
+  } else {
+    groups = work.split(":");
+  }
+  groups = groups.map((g) => g.padStart(4, "0"));
+  if (
+    groups.length === 8 &&
+    groups.slice(0, 5).every((g) => g === "0000") &&
+    groups[5] === "ffff"
+  ) {
+    const hi = parseInt(groups[6], 16);
+    const lo = parseInt(groups[7], 16);
+    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+  }
+  return groups.slice(0, 4).join(":") + "::/64";
+}
 
 function parseHttpsOrigins(raw) {
   return (raw || "")
@@ -156,6 +195,14 @@ function gateway(env, request = fetch, options = {}) {
     });
   };
 
+  for (const p of providers.flatMap((p) => p.slots ?? [p])) {
+    if (typeof p.frameOrigins === "function") {
+      check(
+        p.frameOrigins().every((origin) => origin !== ORIGIN),
+        400,
+      );
+    }
+  }
   const frameSrcList = [
     "'self'",
     ...new Set([...registry.frameOrigins, ...callOrigins]),
@@ -230,6 +277,14 @@ function gateway(env, request = fetch, options = {}) {
     db.exec("DROP TABLE rooms");
   }
 
+  function providerFor(t) {
+    if (!t) return null;
+    return (
+      registry.get(t.game)?.provider ||
+      (t.provider ? registry.getProvider(t.provider) : null)
+    );
+  }
+
   function sweep() {
     const now = Date.now();
     db.prepare("DELETE FROM keys WHERE expiry<=?").run(now);
@@ -244,9 +299,8 @@ function gateway(env, request = fetch, options = {}) {
         continue;
       }
       if (t?.remote?.started)
-        registry
-          .get(t.game)
-          ?.provider.closeSession({
+        providerFor(t)
+          ?.closeSession?.({
             sessionId: t.id,
             externalId: t.remote.externalId,
           })
@@ -263,7 +317,7 @@ function gateway(env, request = fetch, options = {}) {
     .iterate()) {
     try {
       const t = JSON.parse(row.data);
-      registry.get(t?.game)?.provider.restoreSession?.(t.remote);
+      providerFor(t)?.restoreSession?.(t.remote);
     } catch {
       console.warn(
         "Skipped restoring a saved remote session due to invalid data or missing slot.",
@@ -416,7 +470,7 @@ function gateway(env, request = fetch, options = {}) {
       check(false, 412);
     }
     if (encryption.status === 404) {
-      const body = await encryption.json().catch(() => null);
+      const body = await readBoundedJson(encryption, 65536).catch(() => null);
       check(body?.errcode === "M_NOT_FOUND", 502);
       return;
     }
@@ -539,9 +593,8 @@ function gateway(env, request = fetch, options = {}) {
         if (del.changes === 1) {
           notifyRoom(room);
           if (t.remote?.started) {
-            const adapter = registry.get(t.game);
-            adapter?.provider
-              .closeSession({
+            providerFor(t)
+              ?.closeSession?.({
                 sessionId: t.id,
                 externalId: t.remote.externalId,
               })
@@ -569,11 +622,11 @@ function gateway(env, request = fetch, options = {}) {
         if (res.changes === 1) {
           notifyRoom(room);
           if (t.remote?.started) {
-            const adapter = registry.get(t.game);
+            const remoteProvider = providerFor(t);
             for (const u of beforePlayers) {
               if (!activeSet.has(u)) {
-                adapter?.provider
-                  .revokeParticipant({
+                remoteProvider
+                  ?.revokeParticipant?.({
                     sessionId: t.id,
                     externalId: t.remote.externalId,
                     userId: u,
@@ -714,6 +767,7 @@ function gateway(env, request = fetch, options = {}) {
           }),
         },
       );
+      await sent.body?.cancel?.().catch(() => null);
       check(sent.ok, 502);
       db.prepare("INSERT OR REPLACE INTO keys VALUES(?,?,?,?)").run(
         rate,
@@ -745,6 +799,10 @@ function gateway(env, request = fetch, options = {}) {
         );
         const join = (await members(room)).get(user);
         if (!join) authFail(403);
+        const used = db
+          .prepare("SELECT 1 FROM keys WHERE k=? AND kind='used' AND expiry>?")
+          .get(hash("used:" + b.access_token), Date.now());
+        if (used) authFail(401);
         const serverName = user.slice(user.indexOf(":") + 1);
         const profile = await discovery.fetchOpenIdUserInfo(
           serverName,
@@ -830,7 +888,10 @@ function gateway(env, request = fetch, options = {}) {
       const clientVer = Number.isInteger(b.version) ? b.version : -1;
       const currentVer = getRoomVersion(room);
       if (stopped || clientVer !== currentVer) {
-        return { changed: clientVer !== currentVer, version: currentVer };
+        return {
+          changed: !stopped && clientVer !== currentVer,
+          version: currentVer,
+        };
       }
       const sessKey = hash(key);
       const prevWaiter = sessionWaiters.get(sessKey);
@@ -969,7 +1030,19 @@ function gateway(env, request = fetch, options = {}) {
       }
 
       const adapter = registry.get(selected.game);
-      check(adapter, 503);
+      const fallbackProvider = !adapter ? providerFor(selected) : null;
+      if (
+        !adapter &&
+        action !== "close" &&
+        !(
+          action === "leave" &&
+          (!(selected.state || selected.remote?.started) ||
+            selected.kind === "remote")
+        )
+      ) {
+        check(false, 503);
+      }
+      const remoteProvider = adapter?.provider || fallbackProvider;
       const expectedRev = selected.revision;
       let extra = {};
 
@@ -995,6 +1068,15 @@ function gateway(env, request = fetch, options = {}) {
             players: selected.players,
             options: b.options || {},
           });
+          if (stopped) {
+            adapter.provider
+              .closeSession({
+                sessionId: selected.id,
+                externalId: createdRemote.externalId,
+              })
+              .catch(() => null);
+            check(false, 503);
+          }
           // Re-read from SQLite after async network call to detect concurrent mutations.
           const fresh = loadSession(room, selected.id);
           if (
@@ -1024,8 +1106,8 @@ function gateway(env, request = fetch, options = {}) {
           updateSession(room, next, expectedRev);
         } catch (err) {
           if (extra.remote?.externalId) {
-            adapter.provider
-              .closeSession({
+            remoteProvider
+              ?.closeSession?.({
                 sessionId: selected.id,
                 externalId: extra.remote.externalId,
               })
@@ -1037,8 +1119,8 @@ function gateway(env, request = fetch, options = {}) {
         selected = next;
         notifyRoom(room);
         if (action === "leave" && prevRemote?.started) {
-          adapter.provider
-            .revokeParticipant({
+          remoteProvider
+            ?.revokeParticipant?.({
               sessionId: selected.id,
               externalId: prevRemote.externalId,
               userId: user,
@@ -1050,8 +1132,8 @@ function gateway(env, request = fetch, options = {}) {
         roomSessions = roomSessions.filter((s) => s.id !== selected.id);
         notifyRoom(room);
         if (prevRemote?.started) {
-          adapter.provider
-            .closeSession({
+          remoteProvider
+            ?.closeSession?.({
               sessionId: selected.id,
               externalId: prevRemote.externalId,
             })
@@ -1071,7 +1153,15 @@ function gateway(env, request = fetch, options = {}) {
     const canClose = Boolean(
       selected && (host === user || (await isModerator(room, user))),
     );
-    const rtc = await getRtcStatus(room);
+    const rawRtc = await getRtcStatus(room);
+    const rtcParticipants = (rawRtc?.participants || []).filter((uid) =>
+      m.has(uid),
+    );
+    const rtc = {
+      active: rtcParticipants.length > 0,
+      participants: rtcParticipants,
+      callCount: rtcParticipants.length,
+    };
     return {
       user,
       room,
@@ -1365,7 +1455,7 @@ function gateway(env, request = fetch, options = {}) {
         tables
           .filter((t) => t.remote?.started)
           .map((t) =>
-            registry.get(t.game)?.provider.renewParticipants?.({
+            providerFor(t)?.renewParticipants?.({
               externalId: t.remote.externalId,
               users: t.players,
             }),
@@ -1388,32 +1478,35 @@ function gateway(env, request = fetch, options = {}) {
   accessTimer.unref();
   const MAX_LIMIT_KEYS = 8192;
   const WINDOW_MS = 60000;
-  const limits = new Map();
-  function hitLimit(bucket, max) {
+  const authLimits = new Map();
+  const apiLimits = new Map();
+  function hitLimit(map, bucket, max) {
     const now = Date.now();
-    let entry = limits.get(bucket);
+    let entry = map.get(bucket);
     if (!entry || entry.resetAt <= now) {
       entry = { count: 0, resetAt: now + WINDOW_MS };
     } else {
-      limits.delete(bucket);
+      map.delete(bucket);
     }
     entry.count++;
-    if (limits.size >= MAX_LIMIT_KEYS) {
-      for (const [k, v] of limits) {
-        if (v.resetAt <= now) limits.delete(k);
-        if (limits.size < MAX_LIMIT_KEYS) break;
+    if (map.size >= MAX_LIMIT_KEYS) {
+      for (const [k, v] of map) {
+        if (v.resetAt <= now) map.delete(k);
+        if (map.size < MAX_LIMIT_KEYS) break;
       }
-      if (limits.size >= MAX_LIMIT_KEYS) {
-        limits.delete(limits.keys().next().value);
+      if (map.size >= MAX_LIMIT_KEYS) {
+        map.delete(map.keys().next().value);
       }
     }
-    limits.set(bucket, entry);
+    map.set(bucket, entry);
     return entry.count <= max;
   }
   const timer = setInterval(() => {
     const now = Date.now();
-    for (const [k, v] of limits) {
-      if (v.resetAt <= now) limits.delete(k);
+    for (const map of [authLimits, apiLimits]) {
+      for (const [k, v] of map) {
+        if (v.resetAt <= now) map.delete(k);
+      }
     }
     sweep();
   }, 60000);
@@ -1456,6 +1549,10 @@ function gateway(env, request = fetch, options = {}) {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains",
+    );
     res.setHeader("Permissions-Policy", permissionsPolicy);
     res.setHeader(
       "Content-Security-Policy",
@@ -1487,12 +1584,19 @@ function gateway(env, request = fetch, options = {}) {
       const auth = ["openid", "challenge", "confirm", "redeem"].includes(
         action,
       );
-      const ip = clientIp(req);
-      check(hitLimit((auth ? "auth:" : "api:") + ip, auth ? 60 : 3000), 429);
+      const ip = normalizeLimitIp(clientIp(req));
+      check(
+        hitLimit(
+          auth ? authLimits : apiLimits,
+          (auth ? "auth:" : "api:") + ip,
+          auth ? 60 : 3000,
+        ),
+        429,
+      );
       if (action === "challenge") {
-        check(hitLimit("challenge:" + ip, 15), 429);
+        check(hitLimit(authLimits, "challenge:" + ip, 15), 429);
       } else if (action === "launch") {
-        check(hitLimit("launch:" + ip, 120), 429);
+        check(hitLimit(apiLimits, "launch:" + ip, 120), 429);
       }
       let raw = "";
       let bytes = 0;
@@ -1537,7 +1641,6 @@ function gateway(env, request = fetch, options = {}) {
       })();
     for (const p of providers.flatMap((p) => p.slots ?? [p]))
       if (p.listener) {
-        check(p.frameOrigins().every((origin) => origin !== ORIGIN));
         p.listener.on("error", (err) => {
           console.error(
             `Access listener failed on port ${p.port}: ${err.message}`,

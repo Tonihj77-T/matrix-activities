@@ -276,7 +276,7 @@ test("Scribble.rs clamps custom rounds and drawingTime options safely", async ()
     },
   );
   const sc = registry(providers).get("scribbl-de").provider;
-  await sc.createSession({
+  let sess = await sc.createSession({
     gameId: "scribbl-de",
     options: { rounds: 99, drawingTime: 5 },
   });
@@ -284,4 +284,23 @@ test("Scribble.rs clamps custom rounds and drawingTime options safely", async ()
   assert.equal(form.get("rounds"), "10");
   assert.equal(form.get("drawing_time"), "30");
   assert.equal(form.get("public"), "false");
+  await sc.closeSession(sess);
+
+  sess = await sc.createSession({
+    gameId: "scribbl-de",
+    options: { rounds: null, drawingTime: "" },
+  });
+  const nullForm = new URLSearchParams(seenBody);
+  assert.equal(nullForm.get("rounds"), "4");
+  assert.equal(nullForm.get("drawing_time"), "80");
+  await sc.closeSession(sess);
+
+  sess = await sc.createSession({
+    gameId: "scribbl-de",
+    options: { rounds: false, drawingTime: false },
+  });
+  const boolForm = new URLSearchParams(seenBody);
+  assert.equal(boolForm.get("rounds"), "4");
+  assert.equal(boolForm.get("drawing_time"), "80");
+  await sc.closeSession(sess);
 });

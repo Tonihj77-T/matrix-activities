@@ -353,6 +353,7 @@ function renderShedding(ctx) {
   // Discard pile
   const discardWrap = make("div", "", center, "pile-slot");
   const discardCard = make("div", "", discardWrap, "discard-card");
+  discardCard.setAttribute("role", "img");
   if (s.discardTop) {
     buildPlayingCardContent(discardCard, s.discardTop.rank, s.discardTop.suit, {
       wildRank: "8",
@@ -458,8 +459,8 @@ function renderShedding(ctx) {
       const sb = SUIT_ORDER[normalizeSuit(b.suit)] ?? 9;
       if (sa !== sb) return sa - sb;
       return (
-        (RANK_ORDER[String(a.rank).toUpperCase()] ?? 99) -
-        (RANK_ORDER[String(b.rank).toUpperCase()] ?? 99)
+        (RANK_ORDER[formatRank(a.rank).toUpperCase()] ?? 99) -
+        (RANK_ORDER[formatRank(b.rank).toUpperCase()] ?? 99)
       );
     });
     const handSection = make("div", "", table, "hand-section");
@@ -674,6 +675,7 @@ function renderPairs(ctx) {
       const handGrid = make("div", "", handSection, "card-hand");
       for (const c of s.hand) {
         const card = make("div", "", handGrid, "hand-card-static");
+        card.setAttribute("role", "img");
         buildPlayingCardContent(card, c.rank, c.suit);
         const sKey = normalizeSuit(c.suit);
         card.setAttribute(
@@ -1493,6 +1495,7 @@ function renderUno(ctx) {
 
   const discardWrap = make("div", "", center, "pile-slot");
   const discardEl = make("div", "", discardWrap, "discard-card uno-discard");
+  discardEl.setAttribute("role", "img");
   if (s.discardTop) {
     buildUnoCardContent(discardEl, s.discardTop.color, s.discardTop.value);
     discardEl.setAttribute(

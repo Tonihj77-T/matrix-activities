@@ -169,7 +169,9 @@ module.exports = function protect(provider, config) {
           const name = pair.slice(0, eq).trim();
           const value = pair.slice(eq + 1).trim();
           if (
-            ["usersession", "lobby-id"].includes(name) &&
+            (config.type === "scribbl"
+              ? name === "usersession"
+              : ["usersession", "lobby-id"].includes(name)) &&
             /^[a-zA-Z0-9_-]+$/.test(value)
           )
             seat.gameCookies.set(name, value);
@@ -309,6 +311,20 @@ module.exports = function protect(provider, config) {
     if (req.url.startsWith("/_seat/")) return deny();
     const seat = authorized(req);
     if (!seat || !/^\/(?!\/)/.test(req.url)) return deny();
+    if (
+      config.type === "scribbl" &&
+      (req.method === "POST" || req.method === "PUT")
+    ) {
+      let normPath = "";
+      try {
+        normPath = decodeURIComponent(
+          new URL(req.url, publicOrigin).pathname,
+        ).replace(/\/+/g, "/");
+      } catch {
+        return deny();
+      }
+      if (/^\/v1\/lobby\/?$/i.test(normPath)) return deny();
+    }
     proxy(req, res, undefined, seat);
   });
   listener.on("upgrade", (req, socket, head) => {

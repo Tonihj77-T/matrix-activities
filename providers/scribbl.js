@@ -2,6 +2,8 @@
 // Creates private drawing/guessing lobbies via Scribble.rs HTTP API and
 // issues direct lobby launch URLs for Matrix room members.
 
+const { readBoundedText } = require("./bounded-read");
+
 function normalizeUrl(raw) {
   const parsed = new URL(raw);
   if (parsed.protocol !== "https:" || parsed.username || parsed.password)
@@ -78,23 +80,28 @@ function createScribblProvider(config, request = fetch) {
         redirect: "error",
         signal: AbortSignal.timeout(4000),
       }).catch(() => null);
-      if (stats?.ok) return { ready: true, version };
+      if (stats) {
+        await stats.body?.cancel?.().catch(() => null);
+        if (stats.ok) return { ready: true, version };
+      }
       const root = await request(baseUrl + "/", {
         redirect: "error",
         signal: AbortSignal.timeout(4000),
       }).catch(() => null);
+      if (root) await root.body?.cancel?.().catch(() => null);
       return { ready: Boolean(root?.ok), version };
     },
     async createSession({ gameId, hostUser, options = {} }) {
       const spec = byId.get(gameId) || entries[0];
-      const rawTime = Number(options?.drawingTime);
-      const drawingTime = Number.isFinite(rawTime)
-        ? Math.min(180, Math.max(30, Math.round(rawTime)))
-        : defaults.drawingTime;
-      const rawRounds = Number(options?.rounds);
-      const rounds = Number.isFinite(rawRounds)
-        ? Math.min(10, Math.max(1, Math.round(rawRounds)))
-        : defaults.rounds;
+      const drawingTime =
+        typeof options?.drawingTime === "number" &&
+        Number.isFinite(options.drawingTime)
+          ? Math.min(180, Math.max(30, Math.round(options.drawingTime)))
+          : defaults.drawingTime;
+      const rounds =
+        typeof options?.rounds === "number" && Number.isFinite(options.rounds)
+          ? Math.min(10, Math.max(1, Math.round(options.rounds)))
+          : defaults.rounds;
       const form = new URLSearchParams({
         language: spec.language,
         drawing_time: String(drawingTime),
@@ -130,6 +137,7 @@ function createScribblProvider(config, request = fetch) {
       );
       let externalId = "";
       if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel?.().catch(() => null);
         const loc = res.headers.get("location") || "";
         const match = loc.match(/\/ssrEnterLobby\/([^/?#]+)/);
         if (match) {
@@ -140,17 +148,24 @@ function createScribblProvider(config, request = fetch) {
           }
         }
       } else if (res.ok) {
+        const text = await readBoundedText(res, 1024 * 1024);
         const ct = res.headers.get("content-type") || "";
-        if (ct.includes("application/json")) {
-          const data = await res.json();
+        if (text !== null && ct.includes("application/json")) {
+          let data;
+          try {
+            data = JSON.parse(text);
+          } catch {
+            data = {};
+          }
           externalId = String(
-            data.lobbyId || data.id || cookies["lobby-id"] || "",
+            data?.lobbyId || data?.id || cookies["lobby-id"] || "",
           );
-        } else {
-          const text = await res.text();
+        } else if (text !== null) {
           const match = text.match(/ssrEnterLobby\/([A-Za-z0-9_-]+)/);
           if (match) externalId = match[1];
         }
+      } else {
+        await res.body?.cancel?.().catch(() => null);
       }
       if (!/^[a-zA-Z0-9_-]+$/.test(externalId)) {
         throw Object.assign(new Error("Scribble.rs lobby creation failed"), {

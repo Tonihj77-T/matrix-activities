@@ -28,6 +28,7 @@ function isPublicIpv4(ip) {
   if (a === 172 && b >= 16 && b <= 31) return false; // RFC 1918
   if (a === 192 && b === 0 && c === 0) return false; // IETF protocol
   if (a === 192 && b === 0 && c === 2) return false; // TEST-NET-1
+  if (a === 192 && b === 88 && c === 99) return false; // Deprecated 6to4 relay
   if (a === 192 && b === 168) return false; // RFC 1918
   if (a === 198 && (b === 18 || b === 19)) return false; // Benchmarking
   if (a === 198 && b === 51 && c === 100) return false; // TEST-NET-2
@@ -104,6 +105,7 @@ function isPublicIpv6(ip) {
 }
 
 function isPublicIp(ip) {
+  if (typeof ip !== "string" || ip.includes("%")) return false;
   const kind = net.isIP(ip);
   if (kind === 4) return isPublicIpv4(ip);
   if (kind === 6) return isPublicIpv6(ip);
@@ -163,6 +165,8 @@ async function readBoundedText(res, maxBytes) {
       }
     } catch {
       return null;
+    } finally {
+      reader.releaseLock();
     }
     return Buffer.concat(chunks).toString("utf8");
   }
@@ -192,6 +196,7 @@ function pinnedHttpsGet(
       );
     const req = https.request(
       {
+        agent: false,
         hostname: parsed.hostname,
         port: parsed.port || 443,
         path: parsed.pathname + parsed.search,
@@ -228,6 +233,7 @@ function pinnedHttpsGet(
       },
       (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400) {
+          clearTimeout(deadline);
           res.destroy();
           req.destroy();
           return fail(Error("Redirects disallowed"));
@@ -374,7 +380,10 @@ function createDiscovery(
         `https://${host}/.well-known/matrix/server`,
         MAX_WELL_KNOWN_BYTES,
       );
-      if (!res.ok) return null;
+      if (!res.ok) {
+        await res.body?.cancel?.().catch(() => null);
+        return null;
+      }
       const text = await readBoundedText(res, MAX_WELL_KNOWN_BYTES);
       if (text === null) return null;
       const data = JSON.parse(text);
@@ -520,12 +529,15 @@ function createDiscovery(
       );
     }
     if (!res.ok) {
+      await res.body?.cancel?.().catch(() => null);
       throw Object.assign(new Error("OpenID userinfo failed"), {
         status: res.status === 403 ? 403 : 502,
       });
     }
     try {
-      return await res.json();
+      const text = await readBoundedText(res, MAX_RESPONSE_BYTES);
+      if (text === null) throw Error("OpenID response too large");
+      return JSON.parse(text);
     } catch {
       throw Object.assign(new Error("Invalid OpenID userinfo JSON"), {
         status: 502,

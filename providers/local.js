@@ -311,6 +311,7 @@ function adapt(id, version, manifest, load) {
             initialSuitChoices: [],
             playOptions: [],
             canDraw: false,
+            canPassEmpty: false,
           },
           spectator: true,
         };

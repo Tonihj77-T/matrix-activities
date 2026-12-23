@@ -157,3 +157,54 @@ for (const type of ["vtt", "scribbl"])
       assert.throws(() => load([{ ...extra[0], upstream: "http://primary" }]));
     },
   );
+
+test("scribbl proxy blocks lobby creation and pins lobby-id cookie", async (t) => {
+  const seenCookies = [];
+  const backend = http.createServer((req, res) => {
+    if (req.url === "/v1/lobby" && req.method === "POST") {
+      res.setHeader("Content-Type", "application/json");
+      res.end('{"lobbyId":"abc"}');
+      return;
+    }
+    seenCookies.push(req.headers.cookie || "");
+    res.setHeader("Set-Cookie", [
+      "lobby-id=hijack; Path=/",
+      "usersession=u123; Path=/",
+    ]);
+    res.end("ok");
+  });
+  const upstream = await listen(backend);
+  const provider = loadProviders({
+    PROVIDERS: JSON.stringify([{ type: "scribbl", url: origin, upstream }]),
+  }).at(-1);
+  const local = await listen(provider.listener);
+  t.after(() => {
+    provider.shutdown();
+    backend.close();
+  });
+  const session = await provider.createSession({
+    gameId: provider.listGames()[0].id,
+  });
+  const launch = await provider.issueLaunch({ ...session, userId: "@a:test" });
+  const ticket = new URL(launch.url).hash.slice(1);
+  const claimed = await fetch(local + "/_seat/", {
+    method: "POST",
+    headers: { origin, "X-Seat": ticket },
+  });
+  const cookie = claimed.headers.get("set-cookie").split(";")[0];
+
+  for (const badPath of ["/v1/lobby", "/v1/./lobby", "/v1/%6cobby"]) {
+    const blocked = await fetch(local + badPath, {
+      method: "POST",
+      headers: { origin, cookie },
+    });
+    assert.equal(blocked.status, 403);
+  }
+  const ok1 = await fetch(local + "/lobby/abc", { headers: { cookie } });
+  assert.equal(ok1.status, 200);
+  const ok2 = await fetch(local + "/lobby/abc", { headers: { cookie } });
+  assert.equal(ok2.status, 200);
+  assert.ok(seenCookies[1].includes("lobby-id=abc"));
+  assert.ok(!seenCookies[1].includes("hijack"));
+  assert.ok(seenCookies[1].includes("usersession=u123"));
+});

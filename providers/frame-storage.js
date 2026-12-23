@@ -2,7 +2,8 @@
 // in this document only, without asking for access to third-party storage.
 for (const name of ["localStorage", "sessionStorage"]) {
   try {
-    window[name].getItem("matrix-activities");
+    window[name].setItem("matrix-activities", "1");
+    window[name].removeItem("matrix-activities");
   } catch {
     const values = new Map();
     const storage = {

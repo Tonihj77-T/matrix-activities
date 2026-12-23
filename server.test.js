@@ -753,7 +753,7 @@ test("MatrixRTC parser extracts MXIDs containing underscores from state_key fall
       });
     }
     return Response.json({
-      chunk: [alice, bot].map((u) => ({
+      chunk: [alice, dana, eve, bot].map((u) => ({
         type: "m.room.member",
         content: { membership: "join" },
         event_id: "$" + u,
@@ -968,4 +968,137 @@ test("Handoff preserves tableId, /favicon.svg is served, room_full emits structu
   a.equal(first.replaced, true);
   await post("logout", {}, tokA);
   await w2;
+});
+
+test("HSTS header, same-origin rejection, OpenID replay pre-check, RTC member filtering, and IPv6 /64 limiting", async (t) => {
+  a.throws(() =>
+    gateway(env, async () => Response.json({}), {
+      providers: [
+        {
+          apiVersion: 1,
+          id: "bad-remote",
+          version: "1",
+          kind: "remote",
+          capabilities: { privateSession: true, reconnect: true },
+          frameOrigins: () => [env.ORIGIN],
+          listGames: () => [
+            {
+              id: "bad-g",
+              title: { de: "Bad", en: "Bad" },
+              min: 1,
+              max: 2,
+              renderer: "external",
+              category: "party",
+              license: "MIT",
+            },
+          ],
+          health: async () => ({ ready: true }),
+          createSession: async () => ({ externalId: "x" }),
+          issueLaunch: async () => ({ url: env.ORIGIN }),
+          revokeParticipant: async () => ({ ok: true }),
+          closeSession: async () => ({ ok: true }),
+          reconcile: async () => ({ alive: true }),
+        },
+      ],
+    }),
+  );
+
+  let openidCalls = 0;
+  const server = gateway(
+    { ...env, TRUST_PROXY: "true", ROOMS: "*" },
+    async (url) => {
+      if (url.includes("userinfo")) {
+        openidCalls++;
+        return Response.json({ sub: alice });
+      }
+      if (url.includes("/sync?")) {
+        return Response.json({
+          rooms: {
+            join: {
+              "!rtc-filt:local": {
+                state: {
+                  events: [
+                    {
+                      type: "org.matrix.msc3401.call.member",
+                      sender: alice,
+                      state_key: "_a",
+                      content: {
+                        application: "m.call",
+                        expires_ts: Date.now() + 60000,
+                      },
+                    },
+                    {
+                      type: "org.matrix.msc3401.call.member",
+                      sender: "@ghost:local",
+                      state_key: "_g",
+                      content: {
+                        application: "m.call",
+                        expires_ts: Date.now() + 60000,
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      }
+      return Response.json({
+        chunk: [alice, bot].map((u) => ({
+          type: "m.room.member",
+          content: { membership: "join" },
+          event_id: "$" + u,
+          state_key: u,
+        })),
+      });
+    },
+  );
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const base = "http://127.0.0.1:" + server.address().port;
+  const health = await fetch(base + "/health");
+  a.equal(
+    health.headers.get("strict-transport-security"),
+    "max-age=31536000; includeSubDomains",
+  );
+
+  const post = makePoster(server);
+  const { token } = await post("openid", {
+    user: alice,
+    room: "!rtc-filt:local",
+    access_token: "replay-once",
+  });
+  const callsAfterFirst = openidCalls;
+  await post(
+    "openid",
+    {
+      user: alice,
+      room: "!rtc-filt:local",
+      access_token: "replay-once",
+    },
+    "",
+    401,
+  );
+  a.equal(openidCalls, callsAfterFirst);
+
+  const st = await post("status", {}, token);
+  a.equal(st.rtc.active, true);
+  a.deepEqual(st.rtc.participants, [alice]);
+  a.equal(st.rtc.callCount, 1);
+
+  // Distinct IPv6 addresses inside one /64 share the challenge bucket (limit 15).
+  let hit429 = false;
+  for (let i = 1; i <= 16; i++) {
+    const r = await fetch(base + "/api/v1/challenge", {
+      method: "POST",
+      headers: {
+        Origin: env.ORIGIN,
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "2001:db8:abcd:0001::" + i.toString(16),
+      },
+      body: JSON.stringify({ room: "!rtc-filt:local", user: alice }),
+    });
+    if (r.status === 429) hit429 = true;
+  }
+  a.equal(hit429, true);
 });

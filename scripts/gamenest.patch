@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..06b45c1
 --- /dev/null
 +++ b/matrix-api.js
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,134 @@
 +// Matrix Activities integration. Only the gateway may provision seats.
 +module.exports = ({
 +  app,
@@ -72,7 +72,7 @@ index 0000000..06b45c1
 +        !room.matrixSeats?.size
 +      )
 +        rooms.delete(roomId);
-+    }, 900000);
++    }, 900000).unref();
 +    res.json({ roomId, private: true, matrixSeats: true, seatProtocol: 2 });
 +  });
 +  function find(req, res, next) {
@@ -114,6 +114,11 @@ index 0000000..06b45c1
 +      seat = null;
 +    }
 +    seat ??= { resume: crypto.randomUUID() };
++    const rawName =
++      typeof req.body?.displayName === "string"
++        ? req.body.displayName.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 40)
++        : "";
++    if (rawName) seat.displayName = rawName;
 +    seat.ticket = crypto.randomUUID();
 +    seat.expires = Date.now() + 30000;
 +    seat.until = Date.now() + 45000;
@@ -239,7 +244,7 @@ index 8d6c9e6..1d953c2 100644
          return;
        }
 -      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: crypto.randomUUID(), disconnectedAt: null, spectator });
-+      room.players.set(ws, { name: `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: room.matrixSeats ? ws.matrixSeat.resume : crypto.randomUUID(), disconnectedAt: null, spectator });
++      room.players.set(ws, { name: (room.matrixSeats && ws.matrixSeat?.displayName) || `Player ${idx + 1}`, index: idx, avatar: freeAvatar(room), resumeToken: room.matrixSeats ? ws.matrixSeat.resume : crypto.randomUUID(), disconnectedAt: null, spectator });
        // Nobody else here: a host who left hands over to the newcomer, one who only dropped keeps the role
        const newHost = hostGone ? pickNewHost(room) : null;
        const hostMoved = !!newHost && (newHost !== ws || hostLeft);

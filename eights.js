@@ -98,6 +98,8 @@ module.exports = {
       !hasStockOrRecycle(s.game)
     ) {
       if (s.currentPlayer !== i) return "illegal";
+      const { legalActions } = createCrazyEightsPlayerView(s.game, playerId);
+      if (legalActions.playOptions.length > 0) return "illegal";
       s.consecutiveEmptyPasses = (s.consecutiveEmptyPasses || 0) + 1;
       if (s.consecutiveEmptyPasses >= activeSeats(s).length) {
         resolveEmptyStock(s);
@@ -140,6 +142,7 @@ module.exports = {
           playerId: String(seat),
         });
         if (res.ok) update(s, res.state);
+        else s.game = { ...s.game, phase: "playing", currentSuit: suit };
       }
       skipLeftTurns(s);
     }

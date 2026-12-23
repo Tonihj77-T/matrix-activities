@@ -959,3 +959,75 @@ test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights r
   a.equal(e8.state.winner, 1);
   a.deepEqual(view(e8, "b").state.scores, [9, 2, 7]);
 });
+
+test("Crazy Eights blocks empty-stock pass when playable card exists and orphaned remote tables stay removable", () => {
+  let e8 = act(null, "a", { action: "create", game: "eights" });
+  e8 = act(e8, "b", { id: e8.id, revision: e8.revision, action: "join" });
+  e8 = act(e8, "a", { id: e8.id, revision: e8.revision, action: "start" });
+  e8.state.game = {
+    ...e8.state.game,
+    phase: "playing",
+    activePlayerId: "0",
+    deck: {
+      ...e8.state.game.deck,
+      zones: {
+        ...e8.state.game.deck.zones,
+        draw: [],
+        discard: [{ id: "top", suit: "hearts", rank: 5 }],
+        "hand:0": [{ id: "play0", suit: "hearts", rank: 9 }],
+        "hand:1": [{ id: "c1", suit: "clubs", rank: 2 }],
+      },
+    },
+  };
+  e8.state.currentPlayer = 0;
+  e8.state.consecutiveEmptyPasses = 0;
+  a.equal(view(e8, "a").state.legalActions.canPassEmpty, false);
+  a.throws(() =>
+    act(e8, "a", {
+      id: e8.id,
+      revision: e8.revision,
+      action: "move",
+      draw: true,
+    }),
+  );
+
+  const { removeDepartedMembers } = require("./games");
+  const orphan = {
+    id: "orphan-1",
+    game: "missing-remote-game",
+    kind: "remote",
+    provider: "missing-provider",
+    players: ["@a:local", "@b:local", "@c:local"],
+    host: "@a:local",
+    left: [],
+    revision: 2,
+    state: null,
+    remote: { externalId: "ext-1", started: true },
+  };
+  const afterLeave = act(
+    { ...orphan, players: [...orphan.players] },
+    "@a:local",
+    {
+      id: orphan.id,
+      revision: orphan.revision,
+      action: "leave",
+    },
+  );
+  a.deepEqual(afterLeave.players, ["@b:local", "@c:local"]);
+  a.equal(afterLeave.host, "@b:local");
+  const afterDepart = removeDepartedMembers(
+    { ...afterLeave, players: [...afterLeave.players] },
+    new Set(["@c:local"]),
+  );
+  a.deepEqual(afterDepart.players, ["@c:local"]);
+  const closed = act(
+    { ...afterDepart, players: [...afterDepart.players] },
+    "@c:local",
+    {
+      id: afterDepart.id,
+      revision: afterDepart.revision,
+      action: "close",
+    },
+  );
+  a.equal(closed, null);
+});

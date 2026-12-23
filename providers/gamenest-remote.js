@@ -1,5 +1,6 @@
 // HTTPS adapter for GameNest deployments with the room API.
 const { randomBytes } = require("node:crypto");
+const { readBoundedJson } = require("./bounded-read");
 
 function sanitizeId(raw, prefix) {
   const clean = String(raw || "")
@@ -81,8 +82,11 @@ function createGameNestProvider(config, request = fetch) {
         signal: AbortSignal.timeout(4000),
       },
     );
-    if (!res.ok && res.status !== 404)
+    if (!res.ok && res.status !== 404) {
+      await res.body?.cancel?.().catch(() => null);
       throw Error("GameNest access update failed");
+    }
+    await res.body?.cancel?.().catch(() => null);
     return { ok: true };
   }
   function authHeaders() {
@@ -112,8 +116,11 @@ function createGameNestProvider(config, request = fetch) {
         redirect: "error",
         signal: AbortSignal.timeout(5000),
       });
-      if (!res.ok) throw Error("GameNest catalog unavailable");
-      const payload = await res.json();
+      if (!res.ok) {
+        await res.body?.cancel?.().catch(() => null);
+        throw Error("GameNest catalog unavailable");
+      }
+      const payload = await readBoundedJson(res);
       const list = Array.isArray(payload) ? payload : payload?.games;
       if (!Array.isArray(list) || !list.length)
         throw Error("Invalid GameNest catalog");
@@ -142,8 +149,11 @@ function createGameNestProvider(config, request = fetch) {
         redirect: "error",
         signal: AbortSignal.timeout(6000),
       });
-      if (!res.ok) throw Error("GameNest room creation failed");
-      const data = await res.json();
+      if (!res.ok) {
+        await res.body?.cancel?.().catch(() => null);
+        throw Error("GameNest room creation failed");
+      }
+      const data = await readBoundedJson(res);
       const code = data?.roomId ?? data?.code ?? data?.id;
       if (
         !(typeof code === "string" || Number.isSafeInteger(code)) ||
@@ -166,18 +176,25 @@ function createGameNestProvider(config, request = fetch) {
     async issueLaunch({ externalId, gameId, userId, displayName, meta }) {
       const remoteGame = meta?.remoteGame || remoteIdMap.get(gameId) || gameId;
       if (meta?.seatProtocol === 2) {
+        const launchBody = { user: userId };
+        if (typeof displayName === "string" && displayName.trim()) {
+          launchBody.displayName = displayName.trim().slice(0, 40);
+        }
         const res = await request(
           apiBase + "/api/rooms/" + encodeURIComponent(externalId) + "/launch",
           {
             method: "POST",
             headers: { ...authHeaders(), "Content-Type": "application/json" },
-            body: JSON.stringify({ user: userId }),
+            body: JSON.stringify(launchBody),
             redirect: "error",
             signal: AbortSignal.timeout(5000),
           },
         );
-        if (!res.ok) throw Error("GameNest seat unavailable");
-        const { ticket, expiresAt } = await res.json();
+        if (!res.ok) {
+          await res.body?.cancel?.().catch(() => null);
+          throw Error("GameNest seat unavailable");
+        }
+        const { ticket, expiresAt } = await readBoundedJson(res);
         if (
           !Number.isSafeInteger(expiresAt) ||
           expiresAt <= Date.now() ||

@@ -72,6 +72,10 @@ $("#lang").onclick = () => {
 };
 
 const savedLayout = prefs.getItem("callLayout");
+if (room && !user) {
+  const savedUser = sessions.getItem("lastUser:" + room);
+  if (savedUser && /^@[^:\s]+:[^\s]+$/.test(savedUser)) user = savedUser;
+}
 let store = "session" + JSON.stringify([room, user]);
 let token = sessions.getItem(store),
   widget,
@@ -91,6 +95,9 @@ let token = sessions.getItem(store),
   busy = false,
   polling = false,
   waitAbort = null,
+  waitAbortReason = null,
+  waitRestartNeeded = false,
+  waitReplaced = false,
   waitTimer = null,
   waitRunning = false,
   syncSeq = 0,
@@ -349,6 +356,19 @@ function updateExternalStageCopy() {
   if (retryBtn) {
     retryBtn.textContent = T("Erneut versuchen", "Retry");
   }
+  const detachedHint = externalStage.querySelector(
+    "[data-ext-role='detached-hint']",
+  );
+  if (detachedHint) {
+    detachedHint.textContent = T(
+      "Das Spiel wurde in einem neuen Tab geöffnet und dort fortgesetzt.",
+      "This game was opened in a new tab and continued there.",
+    );
+  }
+  const reopenBtn = externalStage.querySelector("[data-ext-role='reopen']");
+  if (reopenBtn) {
+    reopenBtn.textContent = T("Hier wieder öffnen", "Reopen here");
+  }
 }
 
 function resolveTrustedCallUrl() {
@@ -528,6 +548,37 @@ async function ensureExternalStage(t, { retry = false } = {}) {
             )
               throw Error("Invalid launch URL");
             tab.location.replace(target.href);
+            if (launch.embeddable) {
+              externalStage.querySelector("iframe.activity-frame")?.remove();
+              externalStage.querySelector("[data-ext-role='fs']")?.remove();
+              externalStage
+                .querySelector("[data-ext-role='detached-box']")
+                ?.remove();
+              mountedExternal.embeddable = false;
+              const box = el("div", "", externalStage, "external-error");
+              box.dataset.extRole = "detached-box";
+              const hint = el(
+                "p",
+                T(
+                  "Das Spiel wurde in einem neuen Tab geöffnet und dort fortgesetzt.",
+                  "This game was opened in a new tab and continued there.",
+                ),
+                box,
+              );
+              hint.dataset.extRole = "detached-hint";
+              const reopen = el(
+                "button",
+                T("Hier wieder öffnen", "Reopen here"),
+                box,
+                "compact primary",
+              );
+              reopen.type = "button";
+              reopen.dataset.extRole = "reopen";
+              reopen.onclick = () => {
+                mountedExternal.tableId = null;
+                void ensureExternalStage(t, { retry: true });
+              };
+            }
           } catch (e) {
             tab.close();
             throw e;
@@ -614,6 +665,7 @@ async function ensureExternalStage(t, { retry = false } = {}) {
 function reset() {
   token = null;
   sessions.removeItem(store);
+  if (room) sessions.removeItem("lastUser:" + room);
   current = null;
   activeTableId = null;
   inLobby = false;
@@ -630,14 +682,9 @@ function reset() {
   pendingReturnFocusKey = null;
   pendingChallenge = null;
   pendingHandoff = null;
-  if (waitAbort) {
-    waitAbort.abort();
-    waitAbort = null;
-  }
-  if (waitTimer) {
-    clearTimeout(waitTimer);
-    waitTimer = null;
-  }
+  abortWait("reset");
+  waitRestartNeeded = false;
+  waitReplaced = false;
   waitRunning = false;
   if (handoffTimer) {
     clearTimeout(handoffTimer);
@@ -657,6 +704,7 @@ function reset() {
 
 async function enter(data) {
   token = data.token;
+  waitReplaced = false;
   pendingChallenge = null;
   const oldStore = store;
   if (typeof data.room === "string" && data.room) room = data.room;
@@ -670,6 +718,7 @@ async function enter(data) {
   store = "session" + JSON.stringify([room, user]);
   if (oldStore !== store) sessions.removeItem(oldStore);
   sessions.setItem(store, token);
+  if (room && user) sessions.setItem("lastUser:" + room, user);
   if (!widget && room && user) {
     const u = new URL(location.href);
     u.searchParams.set("roomId", room);
@@ -677,8 +726,11 @@ async function enter(data) {
     if (requestedTableId) u.searchParams.set("tableId", requestedTableId);
     history.replaceState(null, "", u.pathname + u.search);
   }
-  await sync();
-  scheduleWait();
+  try {
+    await sync();
+  } finally {
+    if (token) scheduleWait();
+  }
 }
 
 function renderChallenge() {
@@ -805,6 +857,10 @@ async function sync(
   const result = await api(action, payload);
   // Discard stale background poll response if a newer user action already ran.
   if (background && seq !== syncSeq) return;
+  if (!background && token && !document.hidden && waitReplaced) {
+    waitReplaced = false;
+    scheduleWait(200);
+  }
   if (
     action === "create" ||
     action === "join" ||
@@ -968,7 +1024,11 @@ function refreshProviderHealth(catalog, { force = false } = {}) {
           changed = true;
         }
       }
-      if (Array.isArray(data.catalog) && current) {
+      if (
+        Array.isArray(data.catalog) &&
+        current &&
+        JSON.stringify(current.catalog) !== JSON.stringify(data.catalog)
+      ) {
         current.catalog = data.catalog;
         changed = true;
       }
@@ -1063,7 +1123,16 @@ function draw() {
         ctxActions,
         "compact primary handoff-link",
       );
-      a.href = "/#" + pendingHandoff.code;
+      const handoffUrl = new URL("/", location.origin);
+      if (params.has("lang")) {
+        handoffUrl.searchParams.set("lang", de ? "de" : "en");
+      }
+      if (requestedCallUrl) {
+        const safeCall = resolveTrustedCallUrl();
+        if (safeCall) handoffUrl.searchParams.set("callUrl", safeCall);
+      }
+      a.href =
+        handoffUrl.pathname + handoffUrl.search + "#" + pendingHandoff.code;
       a.target = "_blank";
       a.rel = "noopener";
       a.onclick = () => {
@@ -1087,8 +1156,11 @@ function draw() {
   btn(
     T("Abmelden", "Sign out"),
     async () => {
-      await api("logout");
-      reset();
+      try {
+        await api("logout");
+      } finally {
+        reset();
+      }
     },
     ctxActions,
     "compact ghost-btn",
@@ -1345,7 +1417,10 @@ function draw() {
       "p",
       categoryFilter === "all"
         ? T("Keine passenden Spiele gefunden.", "No matching games found.")
-        : T("Keine Treffer in dieser Kategorie.", "No matches in this category."),
+        : T(
+            "Keine Treffer in dieser Kategorie.",
+            "No matches in this category.",
+          ),
       catSec,
       "empty-state",
     );
@@ -1497,6 +1572,7 @@ function draw() {
             "compact" + (scribblOptions.rounds === rVal ? " active" : ""),
           );
           rb.type = "button";
+          rb.dataset.focusKey = "scribbl-rounds-" + rVal;
           rb.setAttribute(
             "aria-pressed",
             String(scribblOptions.rounds === rVal),
@@ -1517,6 +1593,7 @@ function draw() {
             "compact" + (scribblOptions.drawingTime === tVal ? " active" : ""),
           );
           tb.type = "button";
+          tb.dataset.focusKey = "scribbl-time-" + tVal;
           tb.setAttribute(
             "aria-pressed",
             String(scribblOptions.drawingTime === tVal),
@@ -1844,12 +1921,25 @@ async function pollNow() {
   }
 }
 
+function abortWait(reason) {
+  if (waitTimer) {
+    clearTimeout(waitTimer);
+    waitTimer = null;
+  }
+  if (waitAbort) {
+    waitAbortReason = reason;
+    const ctrl = waitAbort;
+    waitAbort = null;
+    ctrl.abort();
+  }
+}
+
 function scheduleWait(delayMs = 0) {
   if (waitTimer) {
     clearTimeout(waitTimer);
     waitTimer = null;
   }
-  if (!token || document.hidden || waitRunning) return;
+  if (!token || document.hidden || waitRunning || waitReplaced) return;
   waitTimer = setTimeout(() => {
     waitTimer = null;
     void runWaitLoop();
@@ -1857,15 +1947,21 @@ function scheduleWait(delayMs = 0) {
 }
 
 async function runWaitLoop() {
-  if (!token || document.hidden || waitRunning) return;
+  if (!token || document.hidden || waitRunning || waitReplaced) return;
   waitRunning = true;
   const epoch = sessionEpoch;
   let retryDelay = 0;
   try {
     while (token && !document.hidden && epoch === sessionEpoch) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 11000);
+      let timedOut = false;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        if (waitAbort === controller) waitAbortReason = "timeout";
+        controller.abort();
+      }, 11000);
       waitAbort = controller;
+      waitAbortReason = null;
       try {
         const version = Number.isInteger(current?.roomVersion)
           ? current.roomVersion
@@ -1874,7 +1970,7 @@ async function runWaitLoop() {
         clearTimeout(timeout);
         if (epoch !== sessionEpoch || !token || document.hidden) break;
         if (res?.replaced) {
-          retryDelay = 1500;
+          waitReplaced = true;
           break;
         }
         if (busy || polling) {
@@ -1893,18 +1989,34 @@ async function runWaitLoop() {
           reset();
           break;
         }
-        if (e?.name === "AbortError") break;
+        if (e?.name === "AbortError") {
+          const reason = timedOut ? "timeout" : waitAbortReason;
+          if (reason === "timeout") {
+            retryDelay = 250;
+            break;
+          }
+          if (waitRestartNeeded) retryDelay = 200;
+          break;
+        }
         await pollNow();
         retryDelay = 2500;
         break;
       } finally {
-        if (waitAbort === controller) waitAbort = null;
+        if (waitAbort === controller) {
+          waitAbort = null;
+          waitAbortReason = null;
+        }
       }
     }
   } finally {
-    if (epoch === sessionEpoch) waitRunning = false;
-    if (token && !document.hidden && epoch === sessionEpoch && retryDelay > 0) {
-      scheduleWait(retryDelay);
+    if (epoch === sessionEpoch) {
+      waitRunning = false;
+      const restart = waitRestartNeeded;
+      waitRestartNeeded = false;
+      if (token && !document.hidden && !waitReplaced) {
+        if (retryDelay > 0) scheduleWait(retryDelay);
+        else if (restart) scheduleWait(200);
+      }
     }
   }
 }
@@ -1916,8 +2028,11 @@ if (location.hash) {
   run(async () => enter(await api("redeem", { code })));
 } else if (token) {
   run(async () => {
-    await sync();
-    scheduleWait();
+    try {
+      await sync();
+    } finally {
+      if (token) scheduleWait();
+    }
   });
 } else login();
 
@@ -1942,16 +2057,19 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    if (waitAbort) {
-      waitAbort.abort();
-      waitAbort = null;
-    }
-    if (waitTimer) {
-      clearTimeout(waitTimer);
-      waitTimer = null;
-    }
-  } else {
+    waitRestartNeeded = false;
+    abortWait("hidden");
+  } else if (token) {
+    waitReplaced = false;
+    waitRestartNeeded = true;
     void pollNow();
-    scheduleWait(200);
+    if (!waitRunning) scheduleWait(200);
   }
+});
+
+window.addEventListener("focus", () => {
+  if (!token || document.hidden) return;
+  waitReplaced = false;
+  void pollNow();
+  if (!waitRunning) scheduleWait(200);
 });

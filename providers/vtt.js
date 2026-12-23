@@ -98,19 +98,24 @@ function createVttProvider(config, request = fetch) {
         redirect: "error",
         signal: AbortSignal.timeout(4000),
       });
+      await res.body?.cancel?.().catch(() => null);
       return { ready: res.ok, version };
     },
     async createSession({ gameId }) {
       const slug = "vtt-" + randomBytes(16).toString("base64url");
       const preset = byId.get(gameId);
       if (preset?.stateTemplate) {
-        await request(baseUrl + "/state/" + encodeURIComponent(slug), {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(preset.stateTemplate),
-          redirect: "error",
-          signal: AbortSignal.timeout(5000),
-        }).catch(() => null);
+        const res = await request(
+          baseUrl + "/state/" + encodeURIComponent(slug),
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(preset.stateTemplate),
+            redirect: "error",
+            signal: AbortSignal.timeout(5000),
+          },
+        ).catch(() => null);
+        await res?.body?.cancel?.().catch(() => null);
       }
       return { externalId: slug, meta: { preset: gameId } };
     },
@@ -121,13 +126,17 @@ function createVttProvider(config, request = fetch) {
       return { url: url.href, embeddable };
     },
     async closeSession({ externalId }) {
-      await request(baseUrl + "/state/" + encodeURIComponent(externalId), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-        redirect: "error",
-        signal: AbortSignal.timeout(4000),
-      }).catch(() => null);
+      const res = await request(
+        baseUrl + "/state/" + encodeURIComponent(externalId),
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          redirect: "error",
+          signal: AbortSignal.timeout(4000),
+        },
+      ).catch(() => null);
+      await res?.body?.cancel?.().catch(() => null);
       return { ok: true };
     },
     async reconcile({ externalId }) {
