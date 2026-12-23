@@ -925,20 +925,17 @@ test("Long-poll /api/v1/wait wakes immediately on move, moderator gets canClose,
 });
 
 test("Handoff preserves tableId, /favicon.svg is served, room_full emits structured error, and replaced wait sets flag", async (t) => {
-  const server = gateway(
-    { ...env, MAX_TABLES_PER_ROOM: "1" },
-    async (url) => {
-      if (url.includes("userinfo")) return Response.json({ sub: alice });
-      return Response.json({
-        chunk: [alice, bot].map((u) => ({
-          type: "m.room.member",
-          content: { membership: "join" },
-          event_id: "$" + u,
-          state_key: u,
-        })),
-      });
-    },
-  );
+  const server = gateway({ ...env, MAX_TABLES_PER_ROOM: "1" }, async (url) => {
+    if (url.includes("userinfo")) return Response.json({ sub: alice });
+    return Response.json({
+      chunk: [alice, bot].map((u) => ({
+        type: "m.room.member",
+        content: { membership: "join" },
+        event_id: "$" + u,
+        state_key: u,
+      })),
+    });
+  });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => server.close());
   const post = makePoster(server);

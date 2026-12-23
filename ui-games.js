@@ -470,17 +470,7 @@ function renderShedding(ctx) {
       T("Deine Hand", "Your hand") + " (" + sortedHand.length + ")",
       handHeader,
     );
-    if (canDraw) {
-      const drawTextBtn = make(
-        "button",
-        T("Karte ziehen", "Draw card"),
-        handHeader,
-        "compact primary",
-      );
-      drawTextBtn.type = "button";
-      drawTextBtn.dataset.focusKey = "eights-draw-btn";
-      drawTextBtn.onclick = () => onMove({ draw: true });
-    } else if (canPassEmpty) {
+    if (canPassEmpty) {
       const passBtn = make(
         "button",
         T("Passen (Stapel leer)", "Pass (deck empty)"),
@@ -490,6 +480,16 @@ function renderShedding(ctx) {
       passBtn.type = "button";
       passBtn.dataset.focusKey = "eights-pass";
       passBtn.onclick = () => onMove({ draw: true });
+    } else if (canDraw) {
+      const drawTextBtn = make(
+        "button",
+        T("Karte ziehen", "Draw card"),
+        handHeader,
+        "compact primary",
+      );
+      drawTextBtn.type = "button";
+      drawTextBtn.dataset.focusKey = "eights-draw-btn";
+      drawTextBtn.onclick = () => onMove({ draw: true });
     }
 
     const handGrid = make("div", "", handSection, "card-hand");

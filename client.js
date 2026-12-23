@@ -707,6 +707,7 @@ async function enter(data) {
   waitReplaced = false;
   pendingChallenge = null;
   const oldStore = store;
+  const prevRoom = room;
   if (typeof data.room === "string" && data.room) room = data.room;
   if (typeof data.user === "string" && data.user) user = data.user;
   if (
@@ -714,6 +715,8 @@ async function enter(data) {
     /^[a-zA-Z0-9-]{1,80}$/.test(data.tableId)
   ) {
     requestedTableId = data.tableId;
+  } else if (prevRoom && room !== prevRoom) {
+    requestedTableId = "";
   }
   store = "session" + JSON.stringify([room, user]);
   if (oldStore !== store) sessions.removeItem(oldStore);
@@ -724,6 +727,7 @@ async function enter(data) {
     u.searchParams.set("roomId", room);
     u.searchParams.set("userId", user);
     if (requestedTableId) u.searchParams.set("tableId", requestedTableId);
+    else u.searchParams.delete("tableId");
     history.replaceState(null, "", u.pathname + u.search);
   }
   try {
@@ -870,6 +874,13 @@ async function sync(
     (action === "status" && targetId && targetId === requestedTableId)
   ) {
     requestedTableId = "";
+    if (!widget) {
+      const u = new URL(location.href);
+      if (u.searchParams.has("tableId")) {
+        u.searchParams.delete("tableId");
+        history.replaceState(null, "", u.pathname + u.search + u.hash);
+      }
+    }
   }
 
   if (action === "create" || action === "join") {

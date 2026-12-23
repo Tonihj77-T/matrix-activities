@@ -920,28 +920,97 @@ test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights r
   a.equal(summary(u, "spectator").yourTurn, false);
   a.equal(summary(u, "spectator").unoAlert, false);
 
-  let e8 = act(null, "a", { action: "create", game: "eights" });
-  e8 = act(e8, "b", { id: e8.id, revision: e8.revision, action: "join" });
-  e8 = act(e8, "c", { id: e8.id, revision: e8.revision, action: "join" });
-  e8 = act(e8, "a", { id: e8.id, revision: e8.revision, action: "start" });
-  e8.state.game = {
-    ...e8.state.game,
-    phase: "playing",
-    activePlayerId: "0",
-    deck: {
-      ...e8.state.game.deck,
-      zones: {
-        ...e8.state.game.deck.zones,
-        draw: [],
-        discard: [{ id: "top", suit: "hearts", rank: 5 }],
-        "hand:0": [{ id: "c0", suit: "spades", rank: 9 }],
-        "hand:1": [{ id: "c1", suit: "clubs", rank: 2 }],
-        "hand:2": [{ id: "c2", suit: "diamonds", rank: 7 }],
-      },
-    },
+  const penaltyOf = (cards) =>
+    cards.reduce(
+      (sum, c) => sum + (c.rank === 8 ? 50 : c.rank >= 11 ? 10 : c.rank),
+      0,
+    );
+  const setupEmptyStock = (
+    playerCount,
+    { unplayableForSeat0 = false } = {},
+  ) => {
+    let tbl = act(null, "a", { action: "create", game: "eights" });
+    const ids = ["b", "c"].slice(0, playerCount - 1);
+    for (const pid of ids) {
+      tbl = act(tbl, pid, {
+        id: tbl.id,
+        revision: tbl.revision,
+        action: "join",
+      });
+    }
+    tbl = act(tbl, "a", { id: tbl.id, revision: tbl.revision, action: "start" });
+    const zones = { ...tbl.state.game.deck.zones };
+    const hands = Array.from({ length: playerCount }, (_, i) => [
+      ...(zones["hand:" + i] || []),
+    ]);
+    const pool = [...(zones.draw || []), ...(zones.discard || [])];
+    const nonEightIdx = pool.findIndex((c) => c.rank !== 8);
+    const [topCard] = pool.splice(nonEightIdx >= 0 ? nonEightIdx : 0, 1);
+    if (unplayableForSeat0) {
+      const all = [...hands.flat(), ...pool];
+      const canPlay = (c) =>
+        c.rank === 8 || c.suit === topCard.suit || c.rank === topCard.rank;
+      const blocked = all.filter((c) => !canPlay(c));
+      const rest = all.filter(canPlay);
+      hands.forEach((h) => (h.length = 0));
+      // Give seat 0 and seat 1 single unplayable cards; assign the rest to seat 2.
+      hands[0].push(blocked.shift());
+      hands[1].push(blocked.shift());
+      hands[2].push(...blocked, ...rest);
+    } else {
+      pool.forEach((c, idx) => hands[idx % playerCount].push(c));
+    }
+    const nextZones = { draw: [], discard: [topCard] };
+    hands.forEach((h, i) => {
+      nextZones["hand:" + i] = h;
+    });
+    tbl.state.game = {
+      ...tbl.state.game,
+      phase: "playing",
+      activePlayerId: "0",
+      currentSuit: topCard.suit,
+      deck: { ...tbl.state.game.deck, zones: nextZones },
+    };
+    tbl.state.currentPlayer = 0;
+    tbl.state.emptyPassSeats = [];
+    tbl.state.consecutiveEmptyPasses = 0;
+    return { tbl, hands, topCard };
   };
-  e8.state.currentPlayer = 0;
-  e8.state.consecutiveEmptyPasses = 0;
+
+  // Passing seats 0 and 1 then departing seat 0 leaves seat 2's turn intact.
+  let { tbl: e8Keep } = setupEmptyStock(3, { unplayableForSeat0: true });
+  e8Keep = act(e8Keep, "a", {
+    id: e8Keep.id,
+    revision: e8Keep.revision,
+    action: "move",
+    draw: true,
+  });
+  e8Keep = act(e8Keep, "b", {
+    id: e8Keep.id,
+    revision: e8Keep.revision,
+    action: "move",
+    draw: true,
+  });
+  a.equal(e8Keep.state.winner, null);
+  e8Keep = act(e8Keep, "a", {
+    id: e8Keep.id,
+    revision: e8Keep.revision,
+    action: "leave",
+  });
+  a.equal(e8Keep.state.winner, null);
+  a.equal(e8Keep.state.currentPlayer, 2);
+
+  // Passing seats 0 and 1 then departing unpassed seat 2 resolves scores safely.
+  let { tbl: e8, hands: e8Hands } = setupEmptyStock(3, {
+    unplayableForSeat0: true,
+  });
+  const expectedScores = e8Hands.map((h) => penaltyOf(h));
+  const expectedWinner =
+    expectedScores[0] === expectedScores[1]
+      ? -1
+      : expectedScores[0] < expectedScores[1]
+        ? 0
+        : 1;
   e8 = act(e8, "a", {
     id: e8.id,
     revision: e8.revision,
@@ -956,31 +1025,47 @@ test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights r
   });
   a.equal(e8.state.winner, null);
   e8 = act(e8, "c", { id: e8.id, revision: e8.revision, action: "leave" });
-  a.equal(e8.state.winner, 1);
-  a.deepEqual(view(e8, "b").state.scores, [9, 2, 7]);
+  a.equal(e8.state.winner, expectedWinner);
+  a.deepEqual(view(e8, "b").state.scores, expectedScores);
+  a.equal(view(e8, "b").state.phase, "finished");
 });
 
 test("Crazy Eights blocks empty-stock pass when playable card exists and orphaned remote tables stay removable", () => {
   let e8 = act(null, "a", { action: "create", game: "eights" });
   e8 = act(e8, "b", { id: e8.id, revision: e8.revision, action: "join" });
   e8 = act(e8, "a", { id: e8.id, revision: e8.revision, action: "start" });
+  const zones = e8.state.game.deck.zones;
+  const all = [
+    ...(zones.draw || []),
+    ...(zones.discard || []),
+    ...(zones["hand:0"] || []),
+    ...(zones["hand:1"] || []),
+  ];
+  const nonEightIdx = all.findIndex((c) => c.rank !== 8);
+  const [topCard] = all.splice(nonEightIdx >= 0 ? nonEightIdx : 0, 1);
+  const playableIdx = all.findIndex(
+    (c) => c.rank === 8 || c.suit === topCard.suit || c.rank === topCard.rank,
+  );
+  const [playable] = all.splice(playableIdx, 1);
   e8.state.game = {
     ...e8.state.game,
     phase: "playing",
     activePlayerId: "0",
+    currentSuit: topCard.suit,
     deck: {
       ...e8.state.game.deck,
       zones: {
-        ...e8.state.game.deck.zones,
         draw: [],
-        discard: [{ id: "top", suit: "hearts", rank: 5 }],
-        "hand:0": [{ id: "play0", suit: "hearts", rank: 9 }],
-        "hand:1": [{ id: "c1", suit: "clubs", rank: 2 }],
+        discard: [topCard],
+        "hand:0": [playable],
+        "hand:1": all,
       },
     },
   };
   e8.state.currentPlayer = 0;
+  e8.state.emptyPassSeats = [];
   e8.state.consecutiveEmptyPasses = 0;
+  a.equal(view(e8, "a").state.legalActions.canDraw, false);
   a.equal(view(e8, "a").state.legalActions.canPassEmpty, false);
   a.throws(() =>
     act(e8, "a", {

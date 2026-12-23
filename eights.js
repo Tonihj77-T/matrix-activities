@@ -66,22 +66,42 @@ function resolveEmptyStock(s) {
   const minPts = Math.min(...activeScores.map((x) => x.pts));
   const leaders = activeScores.filter((x) => x.pts === minPts).map((x) => x.i);
   const winnerId = leaders.length === 1 ? String(leaders[0]) : "-1";
-  s.game = {
-    ...s.game,
-    phase: "finished",
-    winnerId,
-    penaltyScores: scores,
-  };
+  // Keep s.game in a valid playing state for the upstream rules validator.
+  s.emptyStockResult = { winnerId, scores };
   s.winner = Number(winnerId);
+  s.emptyPassSeats = [];
   s.consecutiveEmptyPasses = 0;
+}
+
+function maybeResolveEmptyStock(s) {
+  if (
+    s.winner !== null ||
+    s.game.phase !== "playing" ||
+    hasStockOrRecycle(s.game)
+  )
+    return false;
+  const passed = Array.isArray(s.emptyPassSeats) ? s.emptyPassSeats : [];
+  const active = activeSeats(s);
+  if (active.length > 0 && active.every((idx) => passed.includes(idx))) {
+    resolveEmptyStock(s);
+    return true;
+  }
+  return false;
 }
 
 module.exports = {
   maxPlayers: 8,
-  createState: () => ({ leftSeats: [], consecutiveEmptyPasses: 0 }),
+  createState: () => ({
+    leftSeats: [],
+    emptyPassSeats: [],
+    consecutiveEmptyPasses: 0,
+    emptyStockResult: null,
+  }),
   initGame(s, n) {
     s.leftSeats = [];
+    s.emptyPassSeats = [];
     s.consecutiveEmptyPasses = 0;
+    s.emptyStockResult = null;
     update(
       s,
       createCrazyEightsGame({
@@ -90,6 +110,7 @@ module.exports = {
     );
   },
   handleMove({ cardId, suit, draw }, s, i) {
+    if (s.winner !== null) return "finished";
     if (isSeatLeft(s, i)) return "left";
     const playerId = String(i);
     if (
@@ -100,11 +121,10 @@ module.exports = {
       if (s.currentPlayer !== i) return "illegal";
       const { legalActions } = createCrazyEightsPlayerView(s.game, playerId);
       if (legalActions.playOptions.length > 0) return "illegal";
-      s.consecutiveEmptyPasses = (s.consecutiveEmptyPasses || 0) + 1;
-      if (s.consecutiveEmptyPasses >= activeSeats(s).length) {
-        resolveEmptyStock(s);
-        return null;
-      }
+      if (!Array.isArray(s.emptyPassSeats)) s.emptyPassSeats = [];
+      if (!s.emptyPassSeats.includes(i)) s.emptyPassSeats.push(i);
+      s.consecutiveEmptyPasses = s.emptyPassSeats.length;
+      if (maybeResolveEmptyStock(s)) return null;
       const next = nextActiveSeat(s, i);
       s.game = { ...s.game, activePlayerId: String(next) };
       s.currentPlayer = next;
@@ -123,6 +143,7 @@ module.exports = {
             };
     const result = applyCrazyEightsAction(s.game, { ...action, playerId });
     if (!result.ok) return "illegal";
+    s.emptyPassSeats = [];
     s.consecutiveEmptyPasses = 0;
     update(s, result.state);
     skipLeftTurns(s);
@@ -131,6 +152,10 @@ module.exports = {
   onLeave(s, seat) {
     if (!Array.isArray(s.leftSeats)) s.leftSeats = [];
     if (!s.leftSeats.includes(seat)) s.leftSeats.push(seat);
+    if (Array.isArray(s.emptyPassSeats)) {
+      s.emptyPassSeats = s.emptyPassSeats.filter((idx) => idx !== seat);
+      s.consecutiveEmptyPasses = s.emptyPassSeats.length;
+    }
     if (s.winner !== null) return;
     if (s.currentPlayer === seat) {
       if (s.game.phase === "choose-initial-suit") {
@@ -146,15 +171,7 @@ module.exports = {
       }
       skipLeftTurns(s);
     }
-    if (
-      s.winner === null &&
-      s.game.phase === "playing" &&
-      !hasStockOrRecycle(s.game) &&
-      (s.consecutiveEmptyPasses || 0) > 0 &&
-      s.consecutiveEmptyPasses >= activeSeats(s).length
-    ) {
-      resolveEmptyStock(s);
-    }
+    maybeResolveEmptyStock(s);
   },
   passAbandoned(s, seat) {
     if (s.winner !== null || s.currentPlayer !== seat) return false;
@@ -175,30 +192,35 @@ module.exports = {
       0,
       (game.deck.zones.discard?.length || 0) - 1,
     );
+    const hasStock = hasStockOrRecycle(game);
     const left = isSeatLeft(s, i);
-    const safeLegal = left
-      ? {
-          initialSuitChoices: [],
-          playOptions: [],
-          canDraw: false,
-          canPassEmpty: false,
-        }
-      : {
-          ...legalActions,
-          canPassEmpty:
-            game.phase === "playing" &&
-            !hasStockOrRecycle(game) &&
-            legalActions.playOptions.length === 0,
-        };
+    const emptyFinished = Boolean(s.emptyStockResult);
+    const safeLegal =
+      left || emptyFinished
+        ? {
+            initialSuitChoices: [],
+            playOptions: [],
+            canDraw: false,
+            canPassEmpty: false,
+          }
+        : {
+            ...legalActions,
+            canDraw: hasStock && Boolean(legalActions.canDraw),
+            canPassEmpty:
+              game.phase === "playing" &&
+              !hasStock &&
+              legalActions.playOptions.length === 0,
+          };
+    const scoreMap = s.emptyStockResult?.scores || game.penaltyScores;
     const scores =
-      winner !== null && game.penaltyScores
-        ? game.playerOrder.map((id) => game.penaltyScores[id] ?? 0)
+      winner !== null && scoreMap
+        ? game.playerOrder.map((id) => scoreMap[id] ?? 0)
         : null;
     return {
       currentPlayer,
       winner,
       forfeit: Boolean(s.forfeit),
-      phase: game.phase,
+      phase: emptyFinished ? "finished" : game.phase,
       hand: ownHand,
       handSizes: Object.values(handCounts),
       legalActions: safeLegal,

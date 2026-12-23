@@ -244,21 +244,15 @@ function runtime(providers = local) {
     const activePlayers = t.players.filter((p) => !left.includes(p));
     const joined = activePlayers.includes(u);
     const finished = Boolean(t.state && t.state.winner !== null);
-    const yourTurn = Boolean(
-      joined &&
-      t.state &&
-      !finished &&
-      t.players[t.state.currentPlayer] === u,
-    );
-    const unoAlert = Boolean(
-      joined &&
-      t.state &&
-      !finished &&
-      Number.isInteger(t.state.unoVulnerable) &&
-      t.players[t.state.unoVulnerable] &&
-      t.players[t.state.unoVulnerable] !== u &&
-      !left.includes(t.players[t.state.unoVulnerable]),
-    );
+    const curUser = t.state ? t.players[t.state.currentPlayer] : null;
+    const yourTurn = joined && !finished && curUser === u;
+    const vulnUser =
+      t.state && Number.isInteger(t.state.unoVulnerable)
+        ? t.players[t.state.unoVulnerable]
+        : null;
+    const isUnoTarget =
+      Boolean(vulnUser) && vulnUser !== u && !left.includes(vulnUser);
+    const unoAlert = joined && !finished && isUnoTarget;
     return {
       id: t.id,
       game: t.game,
