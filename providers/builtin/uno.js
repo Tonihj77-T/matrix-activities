@@ -210,6 +210,7 @@ function createState() {
     winner: null,
     winPoints: 0,
     scores: null,
+    emptyPassSeats: [],
     consecutiveEmptyPasses: 0,
     abandoned: [],
   };
@@ -234,6 +235,7 @@ function initGame(state, playerCount) {
   state.winner = null;
   state.winPoints = 0;
   state.scores = null;
+  state.emptyPassSeats = [];
   state.consecutiveEmptyPasses = 0;
   state.abandoned = [];
 
@@ -459,6 +461,7 @@ function handleMove(move, state, seat, opts = {}) {
     refillDrawPile(state);
     if (!state.drawPile.length) return "Deck empty";
     maybeClearVuln();
+    state.emptyPassSeats = [];
     state.consecutiveEmptyPasses = 0;
     const [card] = drawCards(state, seat, 1);
     const top = topCard(state);
@@ -478,6 +481,7 @@ function handleMove(move, state, seat, opts = {}) {
   if (move.pass === true) {
     if (state.phase === "drawn") {
       maybeClearVuln();
+      state.emptyPassSeats = [];
       state.consecutiveEmptyPasses = 0;
       state.phase = "play";
       state.drawnCardId = null;
@@ -488,11 +492,10 @@ function handleMove(move, state, seat, opts = {}) {
     const actions = computeLegalActions(state, seat);
     if (state.phase === "play" && actions.canPass) {
       maybeClearVuln();
-      state.consecutiveEmptyPasses = (state.consecutiveEmptyPasses || 0) + 1;
-      if (state.consecutiveEmptyPasses >= activeSeatCount(state)) {
-        resolveEmptyDeck(state);
-        return null;
-      }
+      if (!Array.isArray(state.emptyPassSeats)) state.emptyPassSeats = [];
+      if (!state.emptyPassSeats.includes(seat)) state.emptyPassSeats.push(seat);
+      state.consecutiveEmptyPasses = state.emptyPassSeats.length;
+      if (maybeResolveEmptyDeck(state)) return null;
       state.currentPlayer = nextSeat(state, seat, 1);
       state.lastEvent = { type: "pass-empty", actor: seat };
       return null;
@@ -515,6 +518,7 @@ function handleMove(move, state, seat, opts = {}) {
   }
 
   maybeClearVuln();
+  state.emptyPassSeats = [];
   state.consecutiveEmptyPasses = 0;
 
   const prevColor = state.currentColor;
@@ -697,9 +701,35 @@ function playerView(state, seat) {
   };
 }
 
+function maybeResolveEmptyDeck(state) {
+  if (
+    state.winner !== null ||
+    state.phase !== "play" ||
+    state.drawPile.length > 0 ||
+    state.discardPile.length > 1
+  )
+    return false;
+  const passed = Array.isArray(state.emptyPassSeats)
+    ? state.emptyPassSeats
+    : [];
+  const active = [];
+  for (let i = 0; i < state.hands.length; i++) {
+    if (!isAbandoned(state, i)) active.push(i);
+  }
+  if (active.length > 0 && active.every((idx) => passed.includes(idx))) {
+    resolveEmptyDeck(state);
+    return true;
+  }
+  return false;
+}
+
 function onLeave(state, seat) {
   if (!Array.isArray(state.abandoned)) state.abandoned = [];
   if (!state.abandoned.includes(seat)) state.abandoned.push(seat);
+  if (Array.isArray(state.emptyPassSeats)) {
+    state.emptyPassSeats = state.emptyPassSeats.filter((idx) => idx !== seat);
+    state.consecutiveEmptyPasses = state.emptyPassSeats.length;
+  }
   if (state.unoVulnerable === seat) state.unoVulnerable = null;
   if (Array.isArray(state.unoCalled)) state.unoCalled[seat] = false;
   if (state.phase === "challenge-wild4" && state.pendingWild4) {
@@ -739,15 +769,7 @@ function onLeave(state, seat) {
       }
     }
   }
-  if (
-    state.winner === null &&
-    state.drawPile.length === 0 &&
-    state.discardPile.length <= 1 &&
-    state.consecutiveEmptyPasses > 0 &&
-    state.consecutiveEmptyPasses >= activeSeatCount(state)
-  ) {
-    resolveEmptyDeck(state);
-  }
+  maybeResolveEmptyDeck(state);
 }
 
 function passAbandoned(state, seat) {

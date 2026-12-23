@@ -741,6 +741,8 @@ test("UNO mixed payload, Wild+4 target leave re-route, empty-deck leave resoluti
     [{ id: "c1", color: "yellow", value: "8" }],
   ];
   ep.state.handSizes = [1, 1, 1];
+  ep.state.direction = 1;
+  ep.state.emptyPassSeats = [];
   ep.state.consecutiveEmptyPasses = 0;
   ep.state.currentPlayer = 0;
   ep = act(ep, "a", {
@@ -756,6 +758,18 @@ test("UNO mixed payload, Wild+4 target leave re-route, empty-deck leave resoluti
     pass: true,
   });
   a.equal(ep.state.winner, null);
+  const epSnap = {
+    ...ep,
+    players: [...ep.players],
+    left: [...(ep.left || [])],
+    state: structuredClone(ep.state),
+  };
+  const epKeep = act(epSnap, "a", {
+    id: ep.id,
+    revision: ep.revision,
+    action: "leave",
+  });
+  a.equal(epKeep.state.winner, null);
   ep = act(ep, "c", { id: ep.id, revision: ep.revision, action: "leave" });
   a.equal(ep.state.winner, 1);
   a.equal(ep.state.lastEvent.type, "win-empty");
@@ -983,26 +997,12 @@ test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights r
 
   // Passing seats 0 and 1 then departing seat 0 leaves seat 2's turn intact.
   let { tbl: e8Keep } = setupEmptyStock(3, { unplayableForSeat0: true });
-  try {
-    e8Keep = act(e8Keep, "a", {
-      id: e8Keep.id,
-      revision: e8Keep.revision,
-      action: "move",
-      draw: true,
-    });
-  } catch (err) {
-    const g = e8Keep.state.game;
-    const z = g.deck.zones;
-    throw new Error(
-      err.message +
-        " deck=" +
-        JSON.stringify(Object.keys(g.deck)) +
-        " zones=" +
-        JSON.stringify(Object.keys(z)) +
-        " lens=" +
-        JSON.stringify(Object.entries(z).map(([k, v]) => [k, v?.length])),
-    );
-  }
+  e8Keep = act(e8Keep, "a", {
+    id: e8Keep.id,
+    revision: e8Keep.revision,
+    action: "move",
+    draw: true,
+  });
   e8Keep = act(e8Keep, "b", {
     id: e8Keep.id,
     revision: e8Keep.revision,
