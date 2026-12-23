@@ -148,7 +148,7 @@ test(
     await page.getByText("Xiangqi").waitFor({ timeout: 2000 });
     await search.fill("doesnotexist");
     await page
-      .getByText("Keine Treffer in dieser Kategorie.")
+      .getByText("Keine passenden Spiele gefunden.")
       .waitFor({ timeout: 2000 });
     await search.fill("");
     await page.setViewportSize(desktop);

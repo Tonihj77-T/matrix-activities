@@ -964,7 +964,7 @@ test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights r
     } else {
       pool.forEach((c, idx) => hands[idx % playerCount].push(c));
     }
-    const nextZones = { draw: [], discard: [topCard] };
+    const nextZones = { ...zones, draw: [], discard: [topCard] };
     hands.forEach((h, i) => {
       nextZones["hand:" + i] = h;
     });
@@ -983,12 +983,26 @@ test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights r
 
   // Passing seats 0 and 1 then departing seat 0 leaves seat 2's turn intact.
   let { tbl: e8Keep } = setupEmptyStock(3, { unplayableForSeat0: true });
-  e8Keep = act(e8Keep, "a", {
-    id: e8Keep.id,
-    revision: e8Keep.revision,
-    action: "move",
-    draw: true,
-  });
+  try {
+    e8Keep = act(e8Keep, "a", {
+      id: e8Keep.id,
+      revision: e8Keep.revision,
+      action: "move",
+      draw: true,
+    });
+  } catch (err) {
+    const g = e8Keep.state.game;
+    const z = g.deck.zones;
+    throw new Error(
+      err.message +
+        " deck=" +
+        JSON.stringify(Object.keys(g.deck)) +
+        " zones=" +
+        JSON.stringify(Object.keys(z)) +
+        " lens=" +
+        JSON.stringify(Object.entries(z).map(([k, v]) => [k, v?.length])),
+    );
+  }
   e8Keep = act(e8Keep, "b", {
     id: e8Keep.id,
     revision: e8Keep.revision,
@@ -1059,6 +1073,7 @@ test("Crazy Eights blocks empty-stock pass when playable card exists and orphane
     deck: {
       ...e8.state.game.deck,
       zones: {
+        ...zones,
         draw: [],
         discard: [topCard],
         "hand:0": [playable],
