@@ -514,6 +514,7 @@ test("UNO rejects invalid catchUno requests and preserves fairness when players 
     revision: vuln.revision,
     action: "start",
   });
+  vuln.state.direction = 1;
   vuln.state.unoVulnerable = 0;
   vuln.state.hands[0] = [{ id: "a1", color: "red", value: "5" }];
   vuln.state.handSizes = vuln.state.hands.map((h) => h.length);
@@ -612,6 +613,7 @@ test("UNO rejects invalid catchUno requests and preserves fairness when players 
     action: "start",
   });
   rev2.state.phase = "play";
+  rev2.state.direction = 1;
   rev2.state.discardPile = [{ id: "top", color: "red", value: "1" }];
   rev2.state.currentColor = "red";
   rev2.state.hands = [
@@ -780,6 +782,7 @@ test("UNO mixed payload, Wild+4 target leave re-route, empty-deck leave resoluti
   ow = act(ow, "c", { id: ow.id, revision: ow.revision, action: "join" });
   ow = act(ow, "a", { id: ow.id, revision: ow.revision, action: "start" });
   ow.state.phase = "choose-initial-color";
+  ow.state.direction = 1;
   ow.state.currentColor = null;
   ow.state.currentPlayer = 0;
   ow.state.discardPile = [{ id: "s0", color: "wild", value: "wild" }];
