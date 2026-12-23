@@ -938,7 +938,11 @@ test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights r
         action: "join",
       });
     }
-    tbl = act(tbl, "a", { id: tbl.id, revision: tbl.revision, action: "start" });
+    tbl = act(tbl, "a", {
+      id: tbl.id,
+      revision: tbl.revision,
+      action: "start",
+    });
     const zones = { ...tbl.state.game.deck.zones };
     const hands = Array.from({ length: playerCount }, (_, i) => [
       ...(zones["hand:" + i] || []),
@@ -953,7 +957,7 @@ test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights r
       const blocked = all.filter((c) => !canPlay(c));
       const rest = all.filter(canPlay);
       hands.forEach((h) => (h.length = 0));
-      // Give seat 0 and seat 1 single unplayable cards; assign the rest to seat 2.
+      // Give seats 0 and 1 unplayable cards; assign the rest to seat 2.
       hands[0].push(blocked.shift());
       hands[1].push(blocked.shift());
       hands[2].push(...blocked, ...rest);
@@ -1089,30 +1093,23 @@ test("Crazy Eights blocks empty-stock pass when playable card exists and orphane
     state: null,
     remote: { externalId: "ext-1", started: true },
   };
-  const afterLeave = act(
-    { ...orphan, players: [...orphan.players] },
-    "@a:local",
-    {
-      id: orphan.id,
-      revision: orphan.revision,
-      action: "leave",
-    },
-  );
+  const copy = (t) => ({ ...t, players: [...t.players] });
+  const afterLeave = act(copy(orphan), "@a:local", {
+    id: orphan.id,
+    revision: orphan.revision,
+    action: "leave",
+  });
   a.deepEqual(afterLeave.players, ["@b:local", "@c:local"]);
   a.equal(afterLeave.host, "@b:local");
   const afterDepart = removeDepartedMembers(
-    { ...afterLeave, players: [...afterLeave.players] },
+    copy(afterLeave),
     new Set(["@c:local"]),
   );
   a.deepEqual(afterDepart.players, ["@c:local"]);
-  const closed = act(
-    { ...afterDepart, players: [...afterDepart.players] },
-    "@c:local",
-    {
-      id: afterDepart.id,
-      revision: afterDepart.revision,
-      action: "close",
-    },
-  );
+  const closed = act(copy(afterDepart), "@c:local", {
+    id: afterDepart.id,
+    revision: afterDepart.revision,
+    action: "close",
+  });
   a.equal(closed, null);
 });
