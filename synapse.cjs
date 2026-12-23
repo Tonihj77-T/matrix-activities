@@ -285,8 +285,8 @@ source.postMessage({api:"toWidget",action:"capabilities",requestId:"req",widgetI
       );
       assert.equal(notices.length, 1);
       assert.ok(
-        notices[0].content.body.endsWith(
-          origin + "/?" + new URLSearchParams({ roomId: room }),
+        notices[0].content.body.includes(
+          origin + "/?" + new URLSearchParams({ roomId: room }) + "&tableId=",
         ),
       );
       console.log("Room announcement verified");

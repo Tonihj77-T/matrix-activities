@@ -18,7 +18,19 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=high
-      - run: npx prettier --check '*.js' '*.cjs' 'scripts/*.cjs' 'providers/**/*.js' 'providers/**/*.json' public/index.html public/style.css
+      - name: Check Prettier formatting
+        shell: bash
+        run: |
+          set +e
+          npx prettier --check '*.js' '*.cjs' 'scripts/*.cjs' 'providers/**/*.js' 'providers/**/*.json' public/index.html public/style.css 2>&1 | tee /tmp/prettier.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::prettier: $line"
+            done < /tmp/prettier.log
+          fi
+          rm -f /tmp/prettier.log
+          exit "$rc"
       - name: Run npm test
         shell: bash
         run: |

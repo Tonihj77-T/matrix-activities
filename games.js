@@ -106,6 +106,23 @@ function runtime(providers = local) {
     }
     check(t && t.id === b.id && t.revision === b.revision, 409);
     const adapter = games.get(t.game);
+    if (!adapter && b.action === "close") {
+      check(hostOf(t) === u || moderator, 403);
+      return null;
+    }
+    if (
+      !adapter &&
+      b.action === "leave" &&
+      (!isStarted(t) || t.kind === "remote")
+    ) {
+      const idx = t.players.indexOf(u);
+      check(idx >= 0, 403);
+      t.players.splice(idx, 1);
+      if (t.players.length === 0) return null;
+      if (hostOf(t) === u) t.host = t.players[0];
+      t.revision++;
+      return t;
+    }
     check(adapter, 503);
     const { provider, entry } = adapter;
     const started = isStarted(t);
@@ -197,13 +214,21 @@ function runtime(providers = local) {
 
   function removeDepartedMembers(t, activeMemberSet) {
     if (!t) return null;
-    const adapter = games.get(t.game);
-    if (!adapter) return t;
     const left = new Set(leftList(t));
     const departed = t.players.filter(
       (u) => !activeMemberSet.has(u) && !left.has(u),
     );
     if (!departed.length) return t;
+    const adapter = games.get(t.game);
+    if (!adapter) {
+      if (!isStarted(t) || t.kind === "remote") {
+        t.players = t.players.filter((u) => activeMemberSet.has(u));
+        if (t.players.length === 0) return null;
+        if (!t.players.includes(hostOf(t))) t.host = t.players[0];
+        t.revision++;
+      }
+      return t;
+    }
     let current = t;
     for (const u of departed) {
       current = applyLeave(current, u, adapter);
@@ -217,6 +242,17 @@ function runtime(providers = local) {
     if (!t) return null;
     const left = leftList(t);
     const activePlayers = t.players.filter((p) => !left.includes(p));
+    const joined = activePlayers.includes(u);
+    const finished = Boolean(t.state && t.state.winner !== null);
+    const curUser = t.state ? t.players[t.state.currentPlayer] : null;
+    const yourTurn = joined && !finished && curUser === u;
+    const vulnUser =
+      t.state && Number.isInteger(t.state.unoVulnerable)
+        ? t.players[t.state.unoVulnerable]
+        : null;
+    const isUnoTarget =
+      Boolean(vulnUser) && vulnUser !== u && !left.includes(vulnUser);
+    const unoAlert = joined && !finished && isUnoTarget;
     return {
       id: t.id,
       game: t.game,
@@ -227,8 +263,10 @@ function runtime(providers = local) {
       activePlayers,
       left,
       started: isStarted(t),
-      finished: Boolean(t.state && t.state.winner !== null),
-      joined: activePlayers.includes(u),
+      finished,
+      joined,
+      yourTurn,
+      unoAlert,
       revision: t.revision,
       createdAt: t.createdAt || null,
     };
@@ -258,7 +296,7 @@ function runtime(providers = local) {
     }
     if (!state) return base;
     const adapter = games.get(t.game);
-    check(adapter, 503);
+    if (!adapter) return { ...base, unavailable: true };
     const { provider } = adapter;
     if (!active) {
       if (allowSpectator && typeof provider.spectatorView === "function") {

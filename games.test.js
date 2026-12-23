@@ -514,6 +514,7 @@ test("UNO rejects invalid catchUno requests and preserves fairness when players 
     revision: vuln.revision,
     action: "start",
   });
+  vuln.state.direction = 1;
   vuln.state.unoVulnerable = 0;
   vuln.state.hands[0] = [{ id: "a1", color: "red", value: "5" }];
   vuln.state.handSizes = vuln.state.hands.map((h) => h.length);
@@ -612,6 +613,7 @@ test("UNO rejects invalid catchUno requests and preserves fairness when players 
     action: "start",
   });
   rev2.state.phase = "play";
+  rev2.state.direction = 1;
   rev2.state.discardPile = [{ id: "top", color: "red", value: "1" }];
   rev2.state.currentColor = "red";
   rev2.state.hands = [
@@ -741,6 +743,8 @@ test("UNO mixed payload, Wild+4 target leave re-route, empty-deck leave resoluti
     [{ id: "c1", color: "yellow", value: "8" }],
   ];
   ep.state.handSizes = [1, 1, 1];
+  ep.state.direction = 1;
+  ep.state.emptyPassSeats = [];
   ep.state.consecutiveEmptyPasses = 0;
   ep.state.currentPlayer = 0;
   ep = act(ep, "a", {
@@ -756,6 +760,18 @@ test("UNO mixed payload, Wild+4 target leave re-route, empty-deck leave resoluti
     pass: true,
   });
   a.equal(ep.state.winner, null);
+  const epSnap = {
+    ...ep,
+    players: [...ep.players],
+    left: [...(ep.left || [])],
+    state: structuredClone(ep.state),
+  };
+  const epKeep = act(epSnap, "a", {
+    id: ep.id,
+    revision: ep.revision,
+    action: "leave",
+  });
+  a.equal(epKeep.state.winner, null);
   ep = act(ep, "c", { id: ep.id, revision: ep.revision, action: "leave" });
   a.equal(ep.state.winner, 1);
   a.equal(ep.state.lastEvent.type, "win-empty");
@@ -766,6 +782,7 @@ test("UNO mixed payload, Wild+4 target leave re-route, empty-deck leave resoluti
   ow = act(ow, "c", { id: ow.id, revision: ow.revision, action: "join" });
   ow = act(ow, "a", { id: ow.id, revision: ow.revision, action: "start" });
   ow.state.phase = "choose-initial-color";
+  ow.state.direction = 1;
   ow.state.currentColor = null;
   ow.state.currentPlayer = 0;
   ow.state.discardPile = [{ id: "s0", color: "wild", value: "wild" }];
@@ -901,4 +918,231 @@ test("spectatorView exposes public state with zero private leaks while default v
       a.deepEqual(spec.legalMoves, []);
     }
   }
+});
+
+test("table summaries expose yourTurn and unoAlert accurately and Crazy Eights resolves empty stock when a player leaves", () => {
+  const { summary, registry } = require("./games");
+  a.equal(registry.getProvider("builtin").capabilities.spectators, true);
+  a.equal(registry.getProvider("crazy-eights").capabilities.spectators, true);
+
+  let u = act(null, "a", { action: "create", game: "uno" });
+  u = act(u, "b", { id: u.id, revision: u.revision, action: "join" });
+  u = act(u, "a", { id: u.id, revision: u.revision, action: "start" });
+  u.state.currentPlayer = 0;
+  u.state.unoVulnerable = 1;
+  a.equal(summary(u, "a").yourTurn, true);
+  a.equal(summary(u, "b").yourTurn, false);
+  a.equal(summary(u, "a").unoAlert, true);
+  a.equal(summary(u, "b").unoAlert, false);
+  a.equal(summary(u, "spectator").yourTurn, false);
+  a.equal(summary(u, "spectator").unoAlert, false);
+
+  const penaltyOf = (cards) =>
+    cards.reduce(
+      (sum, c) => sum + (c.rank === 8 ? 50 : c.rank >= 11 ? 10 : c.rank),
+      0,
+    );
+  const setupEmptyStock = (
+    playerCount,
+    { unplayableForSeat0 = false } = {},
+  ) => {
+    let tbl = act(null, "a", { action: "create", game: "eights" });
+    const ids = ["b", "c"].slice(0, playerCount - 1);
+    for (const pid of ids) {
+      tbl = act(tbl, pid, {
+        id: tbl.id,
+        revision: tbl.revision,
+        action: "join",
+      });
+    }
+    tbl = act(tbl, "a", {
+      id: tbl.id,
+      revision: tbl.revision,
+      action: "start",
+    });
+    const zones = { ...tbl.state.game.deck.zones };
+    const hands = Array.from({ length: playerCount }, (_, i) => [
+      ...(zones["hand:" + i] || []),
+    ]);
+    const pool = [...(zones.draw || []), ...(zones.discard || [])];
+    const nonEightIdx = pool.findIndex((c) => c.rank !== 8);
+    const [topCard] = pool.splice(nonEightIdx >= 0 ? nonEightIdx : 0, 1);
+    if (unplayableForSeat0) {
+      const all = [...hands.flat(), ...pool];
+      const canPlay = (c) =>
+        c.rank === 8 || c.suit === topCard.suit || c.rank === topCard.rank;
+      const blocked = all.filter((c) => !canPlay(c));
+      const rest = all.filter(canPlay);
+      hands.forEach((h) => (h.length = 0));
+      // Give seats 0 and 1 unplayable cards; assign the rest to seat 2.
+      hands[0].push(blocked.shift());
+      hands[1].push(blocked.shift());
+      hands[2].push(...blocked, ...rest);
+    } else {
+      pool.forEach((c, idx) => hands[idx % playerCount].push(c));
+    }
+    const nextZones = { ...zones, draw: [], discard: [topCard] };
+    hands.forEach((h, i) => {
+      nextZones["hand:" + i] = h;
+    });
+    tbl.state.game = {
+      ...tbl.state.game,
+      phase: "playing",
+      activePlayerId: "0",
+      currentSuit: topCard.suit,
+      deck: { ...tbl.state.game.deck, zones: nextZones },
+    };
+    tbl.state.currentPlayer = 0;
+    tbl.state.emptyPassSeats = [];
+    tbl.state.consecutiveEmptyPasses = 0;
+    return { tbl, hands, topCard };
+  };
+
+  // Passing seats 0 and 1 then departing seat 0 leaves seat 2's turn intact.
+  let { tbl: e8Keep } = setupEmptyStock(3, { unplayableForSeat0: true });
+  e8Keep = act(e8Keep, "a", {
+    id: e8Keep.id,
+    revision: e8Keep.revision,
+    action: "move",
+    draw: true,
+  });
+  e8Keep = act(e8Keep, "b", {
+    id: e8Keep.id,
+    revision: e8Keep.revision,
+    action: "move",
+    draw: true,
+  });
+  a.equal(e8Keep.state.winner, null);
+  e8Keep = act(e8Keep, "a", {
+    id: e8Keep.id,
+    revision: e8Keep.revision,
+    action: "leave",
+  });
+  a.equal(e8Keep.state.winner, null);
+  a.equal(e8Keep.state.currentPlayer, 2);
+
+  // Passing seats 0 and 1 then departing unpassed seat 2 resolves scores safely.
+  let { tbl: e8, hands: e8Hands } = setupEmptyStock(3, {
+    unplayableForSeat0: true,
+  });
+  const expectedScores = e8Hands.map((h) => penaltyOf(h));
+  const expectedWinner =
+    expectedScores[0] === expectedScores[1]
+      ? -1
+      : expectedScores[0] < expectedScores[1]
+        ? 0
+        : 1;
+  e8 = act(e8, "a", {
+    id: e8.id,
+    revision: e8.revision,
+    action: "move",
+    draw: true,
+  });
+  e8 = act(e8, "b", {
+    id: e8.id,
+    revision: e8.revision,
+    action: "move",
+    draw: true,
+  });
+  a.equal(e8.state.winner, null);
+  e8 = act(e8, "c", { id: e8.id, revision: e8.revision, action: "leave" });
+  a.equal(e8.state.winner, expectedWinner);
+  a.deepEqual(view(e8, "b").state.scores, expectedScores);
+  a.equal(view(e8, "b").state.phase, "finished");
+});
+
+test("Crazy Eights blocks empty-stock pass when playable card exists and orphaned remote tables stay removable", () => {
+  let e8 = act(null, "a", { action: "create", game: "eights" });
+  e8 = act(e8, "b", { id: e8.id, revision: e8.revision, action: "join" });
+  e8 = act(e8, "a", { id: e8.id, revision: e8.revision, action: "start" });
+  const zones = e8.state.game.deck.zones;
+  const all = [
+    ...(zones.draw || []),
+    ...(zones.discard || []),
+    ...(zones["hand:0"] || []),
+    ...(zones["hand:1"] || []),
+  ];
+  const nonEightIdx = all.findIndex((c) => c.rank !== 8);
+  const [topCard] = all.splice(nonEightIdx >= 0 ? nonEightIdx : 0, 1);
+  const playableIdx = all.findIndex(
+    (c) => c.rank === 8 || c.suit === topCard.suit || c.rank === topCard.rank,
+  );
+  const [playable] = all.splice(playableIdx, 1);
+  e8.state.game = {
+    ...e8.state.game,
+    phase: "playing",
+    activePlayerId: "0",
+    currentSuit: topCard.suit,
+    deck: {
+      ...e8.state.game.deck,
+      zones: {
+        ...zones,
+        draw: [],
+        discard: [topCard],
+        "hand:0": [playable],
+        "hand:1": all,
+      },
+    },
+  };
+  e8.state.currentPlayer = 0;
+  e8.state.emptyPassSeats = [];
+  e8.state.consecutiveEmptyPasses = 0;
+  a.equal(view(e8, "a").state.legalActions.canDraw, false);
+  a.equal(view(e8, "a").state.legalActions.canPassEmpty, false);
+  a.throws(() =>
+    act(e8, "a", {
+      id: e8.id,
+      revision: e8.revision,
+      action: "move",
+      draw: true,
+    }),
+  );
+
+  const { removeDepartedMembers } = require("./games");
+  const orphan = {
+    id: "orphan-1",
+    game: "missing-remote-game",
+    kind: "remote",
+    provider: "missing-provider",
+    players: ["@a:local", "@b:local", "@c:local"],
+    host: "@a:local",
+    left: [],
+    revision: 2,
+    state: null,
+    remote: { externalId: "ext-1", started: true },
+  };
+  const copy = (t) => ({ ...t, players: [...t.players] });
+  const afterLeave = act(copy(orphan), "@a:local", {
+    id: orphan.id,
+    revision: orphan.revision,
+    action: "leave",
+  });
+  a.deepEqual(afterLeave.players, ["@b:local", "@c:local"]);
+  a.equal(afterLeave.host, "@b:local");
+  const afterDepart = removeDepartedMembers(
+    copy(afterLeave),
+    new Set(["@c:local"]),
+  );
+  a.deepEqual(afterDepart.players, ["@c:local"]);
+  const closed = act(copy(afterDepart), "@c:local", {
+    id: afterDepart.id,
+    revision: afterDepart.revision,
+    action: "close",
+  });
+  a.equal(closed, null);
+
+  const missingLocal = {
+    id: "orphan-local",
+    game: "removed-local-game",
+    kind: "local",
+    provider: "removed-provider",
+    players: ["@a:local", "@b:local"],
+    host: "@a:local",
+    left: [],
+    revision: 1,
+    state: { currentPlayer: 0, winner: null, secret: "hidden" },
+  };
+  const missingView = view(missingLocal, "@a:local", { allowSpectator: true });
+  a.equal(missingView.unavailable, true);
+  a.equal(missingView.state, undefined);
 });

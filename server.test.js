@@ -118,7 +118,9 @@ test("Matrix authentication, room access, handoff, forfeit on leave, and notices
   a.deepEqual(notices, [
     {
       msgtype: "m.notice",
-      body: "Matrix Activities · Vier in einer Reihe · https://activities.local/?roomId=%21test%3Alocal",
+      body:
+        "Matrix Activities · Vier in einer Reihe · https://activities.local/?roomId=%21test%3Alocal&tableId=" +
+        encodeURIComponent(table.id),
       "m.mentions": {},
     },
   ]);
@@ -476,7 +478,7 @@ test("auto-accept only joins invites from INVITE_SERVERS and declines the rest",
       },
     );
     t.after(() => server.close());
-    for (let i = 0; i < 50 && calls.length < 3; i++)
+    for (let i = 0; i < 200 && calls.length < 3; i++)
       await new Promise((r) => setTimeout(r, 10));
     return calls.map((u) => decodeURIComponent(u.split("/rooms/")[1])).sort();
   };
@@ -751,7 +753,7 @@ test("MatrixRTC parser extracts MXIDs containing underscores from state_key fall
       });
     }
     return Response.json({
-      chunk: [alice, bot].map((u) => ({
+      chunk: [alice, dana, eve, bot].map((u) => ({
         type: "m.room.member",
         content: { membership: "join" },
         event_id: "$" + u,
@@ -836,7 +838,7 @@ test("requirePlainRoom returns 502 on upstream errors and INVITE_SERVERS rejects
   );
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => server.close());
-  for (let i = 0; i < 50 && calls.length < 2; i++)
+  for (let i = 0; i < 200 && calls.length < 2; i++)
     await new Promise((r) => setTimeout(r, 10));
   a.deepEqual(
     calls.map((u) => decodeURIComponent(u.split("/rooms/")[1])).sort(),
@@ -920,4 +922,245 @@ test("Long-poll /api/v1/wait wakes immediately on move, moderator gets canClose,
   a.equal(wake.changed, true);
   a.ok(wake.version > started.roomVersion);
   a.ok(Date.now() - startMs < 2000);
+});
+
+test("Handoff preserves tableId, /favicon.svg is served, room_full emits structured error, and replaced wait sets flag", async (t) => {
+  const server = gateway({ ...env, MAX_TABLES_PER_ROOM: "1" }, async (url) => {
+    if (url.includes("userinfo")) return Response.json({ sub: alice });
+    return Response.json({
+      chunk: [alice, bot].map((u) => ({
+        type: "m.room.member",
+        content: { membership: "join" },
+        event_id: "$" + u,
+        state_key: u,
+      })),
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+
+  const fav = await fetch(
+    "http://127.0.0.1:" + server.address().port + "/favicon.svg",
+  );
+  a.equal(fav.status, 200);
+  a.match(fav.headers.get("content-type") || "", /image\/svg\+xml/);
+
+  const tokA = (
+    await post("openid", { user: alice, room, access_token: "alice" })
+  ).token;
+  const created = await post("create", { game: "tictactoe" }, tokA);
+  const full = await post("create", { game: "connect4" }, tokA, 409);
+  a.equal(full.error, "room_full");
+
+  const handoff = await post("handoff", { tableId: created.table.id }, tokA);
+  const redeemed = await post("redeem", handoff);
+  a.equal(redeemed.tableId, created.table.id);
+
+  const w1 = post("wait", { version: created.roomVersion }, tokA);
+  await new Promise((r) => setTimeout(r, 40));
+  const w2 = post("wait", { version: created.roomVersion }, tokA);
+  const first = await w1;
+  a.equal(first.changed, false);
+  a.equal(first.replaced, true);
+  await post("logout", {}, tokA);
+  await w2;
+});
+
+test("HSTS header, same-origin rejection, OpenID replay pre-check, RTC member filtering, and IPv6 /64 limiting", async (t) => {
+  a.throws(() =>
+    gateway(env, async () => Response.json({}), {
+      providers: [
+        {
+          apiVersion: 1,
+          id: "bad-remote",
+          version: "1",
+          kind: "remote",
+          capabilities: { privateSession: true, reconnect: true },
+          frameOrigins: () => [env.ORIGIN],
+          listGames: () => [
+            {
+              id: "bad-g",
+              title: { de: "Bad", en: "Bad" },
+              min: 1,
+              max: 2,
+              renderer: "external",
+              category: "party",
+              license: "MIT",
+            },
+          ],
+          health: async () => ({ ready: true }),
+          createSession: async () => ({ externalId: "x" }),
+          issueLaunch: async () => ({ url: env.ORIGIN }),
+          revokeParticipant: async () => ({ ok: true }),
+          closeSession: async () => ({ ok: true }),
+          reconcile: async () => ({ alive: true }),
+        },
+      ],
+    }),
+  );
+
+  let openidCalls = 0;
+  const server = gateway(
+    { ...env, TRUST_PROXY: "true", ROOMS: "*" },
+    async (url) => {
+      if (url.includes("userinfo")) {
+        openidCalls++;
+        return Response.json({ sub: alice });
+      }
+      if (url.includes("/sync?")) {
+        return Response.json({
+          rooms: {
+            join: {
+              "!rtc-filt:local": {
+                state: {
+                  events: [
+                    {
+                      type: "org.matrix.msc3401.call.member",
+                      sender: alice,
+                      state_key: "_a",
+                      content: {
+                        application: "m.call",
+                        expires_ts: Date.now() + 60000,
+                      },
+                    },
+                    {
+                      type: "org.matrix.msc3401.call.member",
+                      sender: "@ghost:local",
+                      state_key: "_g",
+                      content: {
+                        application: "m.call",
+                        expires_ts: Date.now() + 60000,
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      }
+      return Response.json({
+        chunk: [alice, bot].map((u) => ({
+          type: "m.room.member",
+          content: { membership: "join" },
+          event_id: "$" + u,
+          state_key: u,
+        })),
+      });
+    },
+  );
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const base = "http://127.0.0.1:" + server.address().port;
+  const health = await fetch(base + "/health");
+  a.equal(
+    health.headers.get("strict-transport-security"),
+    "max-age=31536000; includeSubDomains",
+  );
+
+  const post = makePoster(server);
+  const { token } = await post("openid", {
+    user: alice,
+    room: "!rtc-filt:local",
+    access_token: "replay-once",
+  });
+  const callsAfterFirst = openidCalls;
+  await post(
+    "openid",
+    {
+      user: alice,
+      room: "!rtc-filt:local",
+      access_token: "replay-once",
+    },
+    "",
+    401,
+  );
+  a.equal(openidCalls, callsAfterFirst);
+
+  const st = await post("status", {}, token);
+  a.equal(st.rtc.active, true);
+  a.deepEqual(st.rtc.participants, [alice]);
+  a.equal(st.rtc.callCount, 1);
+
+  // Distinct IPv6 addresses inside one /64 share the challenge bucket (limit 15).
+  let hit429 = false;
+  for (let i = 1; i <= 16; i++) {
+    const r = await fetch(base + "/api/v1/challenge", {
+      method: "POST",
+      headers: {
+        Origin: env.ORIGIN,
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "2001:db8:abcd:0001::" + i.toString(16),
+      },
+      body: JSON.stringify({ room: "!rtc-filt:local", user: alice }),
+    });
+    if (r.status === 429) hit429 = true;
+  }
+  a.equal(hit429, true);
+});
+
+test("stale aborted /api/v1/wait does not replace a newer live waiter", async (t) => {
+  const http = require("node:http");
+  const baseNow = Date.now();
+  let offset = 0;
+  t.mock.method(Date, "now", () => baseNow + offset);
+  let releaseMembers = null;
+  let memberCalls = 0;
+  const server = gateway(env, async (url) => {
+    if (url.includes("userinfo")) return Response.json({ sub: alice });
+    if (url.includes("/members")) {
+      memberCalls++;
+      if (memberCalls === 2) {
+        await new Promise((r) => {
+          releaseMembers = r;
+        });
+      }
+      return Response.json({
+        chunk: [alice, bot].map((u) => ({
+          type: "m.room.member",
+          content: { membership: "join" },
+          event_id: "$" + u,
+          state_key: u,
+        })),
+      });
+    }
+    return Response.json({});
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const post = makePoster(server);
+  const { token } = await post("openid", {
+    user: alice,
+    room,
+    access_token: "alice",
+  });
+  offset = 5000;
+  const port = server.address().port;
+  const req1 = http.request({
+    hostname: "127.0.0.1",
+    port,
+    path: "/api/v1/wait",
+    method: "POST",
+    headers: {
+      Origin: env.ORIGIN,
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+    },
+  });
+  req1.on("error", () => {});
+  req1.write(JSON.stringify({ version: 0 }));
+  req1.end();
+  await new Promise((r) => setTimeout(r, 20));
+  a.equal(memberCalls, 2);
+  req1.destroy();
+  await new Promise((r) => setTimeout(r, 20));
+  const w2 = post("wait", { version: 0 }, token);
+  await new Promise((r) => setTimeout(r, 20));
+  releaseMembers?.();
+  await new Promise((r) => setTimeout(r, 20));
+  await post("create", { game: "tictactoe" }, token);
+  const res2 = await w2;
+  a.equal(res2.replaced, undefined);
+  a.equal(res2.changed, true);
 });

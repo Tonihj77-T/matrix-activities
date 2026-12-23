@@ -123,6 +123,10 @@ services:
       - traefik.http.services.activities-gamenest.loadbalancer.server.port=39818
       - traefik.http.routers.activities-gamenest.middlewares=activities-gamenest-headers
       - "traefik.http.middlewares.activities-gamenest-headers.headers.contentSecurityPolicy=base-uri 'none'; object-src 'none'; frame-ancestors ${ORIGIN:-https://activities.tonihj77.de} ${FRAMES:-https://app.element.io https://app.sable.moe https://ketesa.tonihj77.de vector://vector}"
+      - traefik.http.middlewares.activities-gamenest-headers.headers.contentTypeNosniff=true
+      - traefik.http.middlewares.activities-gamenest-headers.headers.referrerPolicy=no-referrer
+      - traefik.http.middlewares.activities-gamenest-headers.headers.stsSeconds=31536000
+      - traefik.http.middlewares.activities-gamenest-headers.headers.stsIncludeSubdomains=true
 
   vtt:
     image: arnoldsmith86/virtualtabletop:latest

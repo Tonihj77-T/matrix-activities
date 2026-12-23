@@ -1,5 +1,6 @@
 const { createServer } = require("node:http"),
   { readFileSync } = require("node:fs"),
+  { isIP } = require("node:net"),
   { DatabaseSync } = require("node:sqlite"),
   { createHash, randomBytes } = require("node:crypto");
 const { runtime } = require("./games");
@@ -8,6 +9,44 @@ const { createDiscovery } = require("./discovery");
 
 const hash = (x) => createHash("sha256").update(x).digest("hex"),
   secret = () => randomBytes(32).toString("base64url");
+
+function normalizeLimitIp(rawIp) {
+  if (typeof rawIp !== "string") return "unknown";
+  const ip = rawIp.trim().split("%")[0];
+  const kind = isIP(ip);
+  if (kind === 4) return ip;
+  if (kind !== 6) return ip || "unknown";
+  let work = ip.toLowerCase();
+  const lastColon = work.lastIndexOf(":");
+  const tail = work.slice(lastColon + 1);
+  if (tail.includes(".") && isIP(tail) === 4) {
+    const octets = tail.split(".").map(Number);
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    work = work.slice(0, lastColon + 1) + hi + ":" + lo;
+  }
+  const halves = work.split("::");
+  let groups;
+  if (halves.length === 2) {
+    const left = halves[0] ? halves[0].split(":") : [];
+    const right = halves[1] ? halves[1].split(":") : [];
+    const missing = Math.max(0, 8 - left.length - right.length);
+    groups = [...left, ...Array(missing).fill("0"), ...right];
+  } else {
+    groups = work.split(":");
+  }
+  groups = groups.map((g) => g.padStart(4, "0"));
+  if (
+    groups.length === 8 &&
+    groups.slice(0, 5).every((g) => g === "0000") &&
+    groups[5] === "ffff"
+  ) {
+    const hi = parseInt(groups[6], 16);
+    const lo = parseInt(groups[7], 16);
+    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+  }
+  return groups.slice(0, 4).join(":") + "::/64";
+}
 
 function parseHttpsOrigins(raw) {
   return (raw || "")
@@ -156,6 +195,14 @@ function gateway(env, request = fetch, options = {}) {
     });
   };
 
+  for (const p of providers.flatMap((p) => p.slots ?? [p])) {
+    if (typeof p.frameOrigins === "function") {
+      check(
+        p.frameOrigins().every((origin) => origin !== ORIGIN),
+        400,
+      );
+    }
+  }
   const frameSrcList = [
     "'self'",
     ...new Set([...registry.frameOrigins, ...callOrigins]),
@@ -230,6 +277,14 @@ function gateway(env, request = fetch, options = {}) {
     db.exec("DROP TABLE rooms");
   }
 
+  function providerFor(t) {
+    if (!t) return null;
+    return (
+      registry.get(t.game)?.provider ||
+      (t.provider ? registry.getProvider(t.provider) : null)
+    );
+  }
+
   function sweep() {
     const now = Date.now();
     db.prepare("DELETE FROM keys WHERE expiry<=?").run(now);
@@ -244,9 +299,8 @@ function gateway(env, request = fetch, options = {}) {
         continue;
       }
       if (t?.remote?.started)
-        registry
-          .get(t.game)
-          ?.provider.closeSession({
+        providerFor(t)
+          ?.closeSession?.({
             sessionId: t.id,
             externalId: t.remote.externalId,
           })
@@ -263,7 +317,7 @@ function gateway(env, request = fetch, options = {}) {
     .iterate()) {
     try {
       const t = JSON.parse(row.data);
-      registry.get(t?.game)?.provider.restoreSession?.(t.remote);
+      providerFor(t)?.restoreSession?.(t.remote);
     } catch {
       console.warn(
         "Skipped restoring a saved remote session due to invalid data or missing slot.",
@@ -354,7 +408,10 @@ function gateway(env, request = fetch, options = {}) {
       redirect: "error",
       signal: AbortSignal.timeout(6000),
     });
-    check(res.ok, res.status === 403 ? 403 : 502);
+    if (!res.ok) {
+      await res.body?.cancel?.().catch(() => null);
+      check(false, res.status === 403 ? 403 : 502);
+    }
     return readBoundedJson(res);
   }
 
@@ -416,7 +473,7 @@ function gateway(env, request = fetch, options = {}) {
       check(false, 412);
     }
     if (encryption.status === 404) {
-      const body = await encryption.json().catch(() => null);
+      const body = await readBoundedJson(encryption, 65536).catch(() => null);
       check(body?.errcode === "M_NOT_FOUND", 502);
       return;
     }
@@ -476,7 +533,12 @@ function gateway(env, request = fetch, options = {}) {
       const { n } = db
         .prepare("SELECT count(*) AS n FROM sessions WHERE room=? AND expiry>?")
         .get(room, Date.now());
-      check(n < maxTables, 409);
+      if (n >= maxTables) {
+        throw Object.assign(new Error("Room table limit reached"), {
+          status: 409,
+          code: "room_full",
+        });
+      }
       db.prepare(
         "INSERT INTO sessions(id, room, data, revision, expiry) VALUES(?,?,?,?,?)",
       ).run(t.id, room, JSON.stringify(t), t.revision, Date.now() + 7200000);
@@ -534,9 +596,8 @@ function gateway(env, request = fetch, options = {}) {
         if (del.changes === 1) {
           notifyRoom(room);
           if (t.remote?.started) {
-            const adapter = registry.get(t.game);
-            adapter?.provider
-              .closeSession({
+            providerFor(t)
+              ?.closeSession?.({
                 sessionId: t.id,
                 externalId: t.remote.externalId,
               })
@@ -564,11 +625,11 @@ function gateway(env, request = fetch, options = {}) {
         if (res.changes === 1) {
           notifyRoom(room);
           if (t.remote?.started) {
-            const adapter = registry.get(t.game);
+            const remoteProvider = providerFor(t);
             for (const u of beforePlayers) {
               if (!activeSet.has(u)) {
-                adapter?.provider
-                  .revokeParticipant({
+                remoteProvider
+                  ?.revokeParticipant?.({
                     sessionId: t.id,
                     externalId: t.remote.externalId,
                     userId: u,
@@ -603,7 +664,7 @@ function gateway(env, request = fetch, options = {}) {
         await res.body?.cancel?.().catch(() => null);
         return false;
       }
-      const p = await res.json();
+      const p = await readBoundedJson(res);
       const val = (p.users?.[user] ?? p.users_default ?? 0) >= (p.kick ?? 50);
       setBounded(modCache, cacheKey, { time: Date.now(), val });
       return val;
@@ -667,7 +728,10 @@ function gateway(env, request = fetch, options = {}) {
       if (powersRes.ok) {
         powers = await readBoundedJson(powersRes);
       } else if (powersRes.status !== 404) {
+        await powersRes.body?.cancel?.().catch(() => null);
         check(false, powersRes.status === 403 ? 403 : 502);
+      } else {
+        await powersRes.body?.cancel?.().catch(() => null);
       }
       const threshold =
         powers.events?.["m.room.message"] ?? powers.events_default ?? 0;
@@ -685,6 +749,7 @@ function gateway(env, request = fetch, options = {}) {
       check(active && active.data === JSON.stringify(t), 409);
       const link = new URL("/", ORIGIN);
       link.searchParams.set("roomId", room);
+      link.searchParams.set("tableId", t.id);
       const gameEntry = games.catalog.find((g) => g.id === t.game);
       check(gameEntry, 409);
       const sent = await request(
@@ -705,6 +770,7 @@ function gateway(env, request = fetch, options = {}) {
           }),
         },
       );
+      await sent.body?.cancel?.().catch(() => null);
       check(sent.ok, 502);
       db.prepare("INSERT OR REPLACE INTO keys VALUES(?,?,?,?)").run(
         rate,
@@ -736,6 +802,10 @@ function gateway(env, request = fetch, options = {}) {
         );
         const join = (await members(room)).get(user);
         if (!join) authFail(403);
+        const used = db
+          .prepare("SELECT 1 FROM keys WHERE k=? AND kind='used' AND expiry>?")
+          .get(hash("used:" + b.access_token), Date.now());
+        if (used) authFail(401);
         const serverName = user.slice(user.indexOf(":") + 1);
         const profile = await discovery.fetchOpenIdUserInfo(
           serverName,
@@ -787,7 +857,7 @@ function gateway(env, request = fetch, options = {}) {
       return login({ user, room, join });
     }
     if (action === "redeem") {
-      const { source, ...data } = lookup("handoff", b.code, true);
+      const { source, tableId, ...data } = lookup("handoff", b.code, true);
       if ((await members(data.room, true)).get(data.user) !== data.join)
         authFail(403);
       check(
@@ -798,7 +868,7 @@ function gateway(env, request = fetch, options = {}) {
           .get(source, Date.now()),
         401,
       );
-      return login(data);
+      return { ...login(data), ...(tableId ? { tableId } : {}) };
     }
 
     const data = lookup("session", key),
@@ -818,19 +888,25 @@ function gateway(env, request = fetch, options = {}) {
     }
 
     if (action === "wait") {
+      if (res?.destroyed || res?.writableEnded) {
+        return { changed: false, version: getRoomVersion(room) };
+      }
       const clientVer = Number.isInteger(b.version) ? b.version : -1;
       const currentVer = getRoomVersion(room);
       if (stopped || clientVer !== currentVer) {
-        return { changed: clientVer !== currentVer, version: currentVer };
+        return {
+          changed: !stopped && clientVer !== currentVer,
+          version: currentVer,
+        };
       }
       const sessKey = hash(key);
       const prevWaiter = sessionWaiters.get(sessKey);
-      if (prevWaiter) prevWaiter(false);
+      if (prevWaiter) prevWaiter(false, true);
       return new Promise((resolve) => {
         let done = false;
         let waitTimer = null;
         const onClose = () => finish(false);
-        const finish = (changed) => {
+        const finish = (changed, replaced = false) => {
           if (done) return;
           done = true;
           if (waitTimer) clearTimeout(waitTimer);
@@ -843,7 +919,11 @@ function gateway(env, request = fetch, options = {}) {
           if (sessionWaiters.get(sessKey) === finish) {
             sessionWaiters.delete(sessKey);
           }
-          resolve({ changed, version: getRoomVersion(room) });
+          resolve({
+            changed,
+            ...(replaced ? { replaced: true } : {}),
+            version: getRoomVersion(room),
+          });
         };
         waitTimer = setTimeout(() => finish(false), 8000);
         waitTimer.unref();
@@ -858,8 +938,19 @@ function gateway(env, request = fetch, options = {}) {
       });
     }
 
-    if (action === "handoff")
-      return { code: issue("handoff", { ...data, source: hash(key) }, 60) };
+    if (action === "handoff") {
+      const tableId =
+        typeof b.tableId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(b.tableId)
+          ? b.tableId
+          : null;
+      return {
+        code: issue(
+          "handoff",
+          { ...data, source: hash(key), ...(tableId ? { tableId } : {}) },
+          60,
+        ),
+      };
+    }
 
     if (action === "providers") {
       const now = Date.now();
@@ -889,11 +980,23 @@ function gateway(env, request = fetch, options = {}) {
       check(adapter && adapter.entry.kind === "remote", 400);
       const seat = selected.players.indexOf(user);
       check(seat >= 0, 403);
+      const localOf = (mxid) =>
+        typeof mxid === "string" && mxid.startsWith("@") && mxid.includes(":")
+          ? mxid.slice(1, mxid.indexOf(":"))
+          : String(mxid || "");
+      const userLocal = localOf(user);
+      const collided =
+        selected.players.filter((p) => localOf(p) === userLocal).length > 1;
+      const displayName =
+        collided && user.startsWith("@") && user.includes(":")
+          ? `${userLocal} (${user.slice(user.indexOf(":") + 1)})`
+          : userLocal;
       const launch = await adapter.provider.issueLaunch({
         sessionId: selected.id,
         externalId: selected.remote.externalId,
         gameId: selected.game,
         userId: user,
+        displayName,
         seat,
         role:
           (selected.host || selected.players[0]) === user ? "host" : "player",
@@ -933,7 +1036,19 @@ function gateway(env, request = fetch, options = {}) {
       }
 
       const adapter = registry.get(selected.game);
-      check(adapter, 503);
+      const fallbackProvider = !adapter ? providerFor(selected) : null;
+      if (
+        !adapter &&
+        action !== "close" &&
+        !(
+          action === "leave" &&
+          (!(selected.state || selected.remote?.started) ||
+            selected.kind === "remote")
+        )
+      ) {
+        check(false, 503);
+      }
+      const remoteProvider = adapter?.provider || fallbackProvider;
       const expectedRev = selected.revision;
       let extra = {};
 
@@ -959,6 +1074,15 @@ function gateway(env, request = fetch, options = {}) {
             players: selected.players,
             options: b.options || {},
           });
+          if (stopped) {
+            adapter.provider
+              .closeSession({
+                sessionId: selected.id,
+                externalId: createdRemote.externalId,
+              })
+              .catch(() => null);
+            check(false, 503);
+          }
           // Re-read from SQLite after async network call to detect concurrent mutations.
           const fresh = loadSession(room, selected.id);
           if (
@@ -982,27 +1106,28 @@ function gateway(env, request = fetch, options = {}) {
       }
 
       const prevRemote = selected.remote;
-      const next = act(selected, user, { ...b, ...extra, action }, moderator);
-      if (next) {
-        try {
-          updateSession(room, next, expectedRev);
-        } catch (err) {
-          if (extra.remote?.externalId) {
-            adapter.provider
-              .closeSession({
-                sessionId: selected.id,
-                externalId: extra.remote.externalId,
-              })
-              .catch(() => null);
-          }
-          throw err;
+      let next;
+      try {
+        next = act(selected, user, { ...b, ...extra, action }, moderator);
+        if (next) updateSession(room, next, expectedRev);
+      } catch (err) {
+        if (extra.remote?.externalId) {
+          remoteProvider
+            ?.closeSession?.({
+              sessionId: selected.id,
+              externalId: extra.remote.externalId,
+            })
+            .catch(() => null);
         }
+        throw err;
+      }
+      if (next) {
         roomSessions = roomSessions.map((s) => (s.id === next.id ? next : s));
         selected = next;
         notifyRoom(room);
         if (action === "leave" && prevRemote?.started) {
-          adapter.provider
-            .revokeParticipant({
+          remoteProvider
+            ?.revokeParticipant?.({
               sessionId: selected.id,
               externalId: prevRemote.externalId,
               userId: user,
@@ -1014,8 +1139,8 @@ function gateway(env, request = fetch, options = {}) {
         roomSessions = roomSessions.filter((s) => s.id !== selected.id);
         notifyRoom(room);
         if (prevRemote?.started) {
-          adapter.provider
-            .closeSession({
+          remoteProvider
+            ?.closeSession?.({
               sessionId: selected.id,
               externalId: prevRemote.externalId,
             })
@@ -1035,7 +1160,15 @@ function gateway(env, request = fetch, options = {}) {
     const canClose = Boolean(
       selected && (host === user || (await isModerator(room, user))),
     );
-    const rtc = await getRtcStatus(room);
+    const rawRtc = await getRtcStatus(room);
+    const rtcParticipants = (rawRtc?.participants || []).filter((uid) =>
+      m.has(uid),
+    );
+    const rtc = {
+      active: rtcParticipants.length > 0,
+      participants: rtcParticipants,
+      callCount: rtcParticipants.length,
+    };
     return {
       user,
       room,
@@ -1109,6 +1242,7 @@ function gateway(env, request = fetch, options = {}) {
         },
       );
       if (!res.ok) {
+        await res.body?.cancel?.().catch(() => null);
         return empty;
       }
       const len = Number(res.headers?.get?.("content-length") || 0);
@@ -1121,15 +1255,19 @@ function gateway(env, request = fetch, options = {}) {
         const reader = res.body.getReader();
         const chunks = [];
         let total = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          total += value.byteLength;
-          if (total > MAX_STATE_BYTES) {
-            await reader.cancel().catch(() => null);
-            return empty;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > MAX_STATE_BYTES) {
+              await reader.cancel().catch(() => null);
+              return empty;
+            }
+            chunks.push(value);
           }
-          chunks.push(value);
+        } finally {
+          reader.releaseLock();
         }
         text = Buffer.concat(chunks, total).toString("utf8");
       } else {
@@ -1186,6 +1324,7 @@ function gateway(env, request = fetch, options = {}) {
   let syncSince = "";
   let pollingInvites = false;
   const inviteBackoff = new Map();
+  const declinedInvites = new Map();
   if (autoAcceptInvites) {
     const inviteFilter = encodeURIComponent(
       JSON.stringify({
@@ -1205,10 +1344,14 @@ function gateway(env, request = fetch, options = {}) {
       pollingInvites = true;
       try {
         const now = Date.now();
+        for (const [roomId, exp] of declinedInvites) {
+          if (exp <= now) declinedInvites.delete(roomId);
+        }
         const qs =
           `?timeout=0&set_presence=offline&filter=${inviteFilter}` +
           (syncSince ? `&since=${encodeURIComponent(syncSince)}` : "");
         const data = await get(HOMESERVER + "/_matrix/client/v3/sync" + qs);
+        if (stopped) return;
         const invites = data?.rooms?.invite || {};
         for (const [roomId, roomData] of Object.entries(invites)) {
           if (!isRoomAllowed(roomId)) continue;
@@ -1222,6 +1365,7 @@ function gateway(env, request = fetch, options = {}) {
           );
           if (!inviteEvent?.sender) continue;
           const accept = isInviterAllowed(inviteEvent.sender);
+          if (!accept && (declinedInvites.get(roomId) || 0) > now) continue;
           inviteBackoff.set(roomId, {
             accept,
             retryAt: 0,
@@ -1230,6 +1374,7 @@ function gateway(env, request = fetch, options = {}) {
         }
         // Retry queued invites individually so one failing room never blocks syncSince.
         for (const [roomId, entry] of inviteBackoff) {
+          if (stopped) return;
           if (entry.retryAt > now) continue;
           try {
             const res = await request(
@@ -1248,17 +1393,13 @@ function gateway(env, request = fetch, options = {}) {
                 signal: AbortSignal.timeout(5000),
               },
             );
+            await res.body?.cancel?.().catch(() => null);
             if (res.ok) {
+              inviteBackoff.delete(roomId);
               if (entry.accept) {
                 await setupWidget(roomId);
-                inviteBackoff.delete(roomId);
               } else {
-                // Keep cooldown after declining to avoid repeated leave loops.
-                inviteBackoff.set(roomId, {
-                  accept: false,
-                  retryAt: Date.now() + 300000,
-                  attempts: 1,
-                });
+                setBounded(declinedInvites, roomId, Date.now() + 300000);
               }
             } else if (
               res.status >= 400 &&
@@ -1327,7 +1468,7 @@ function gateway(env, request = fetch, options = {}) {
         tables
           .filter((t) => t.remote?.started)
           .map((t) =>
-            registry.get(t.game)?.provider.renewParticipants?.({
+            providerFor(t)?.renewParticipants?.({
               externalId: t.remote.externalId,
               users: t.players,
             }),
@@ -1350,32 +1491,35 @@ function gateway(env, request = fetch, options = {}) {
   accessTimer.unref();
   const MAX_LIMIT_KEYS = 8192;
   const WINDOW_MS = 60000;
-  const limits = new Map();
-  function hitLimit(bucket, max) {
+  const authLimits = new Map();
+  const apiLimits = new Map();
+  function hitLimit(map, bucket, max) {
     const now = Date.now();
-    let entry = limits.get(bucket);
+    let entry = map.get(bucket);
     if (!entry || entry.resetAt <= now) {
       entry = { count: 0, resetAt: now + WINDOW_MS };
     } else {
-      limits.delete(bucket);
+      map.delete(bucket);
     }
     entry.count++;
-    if (limits.size >= MAX_LIMIT_KEYS) {
-      for (const [k, v] of limits) {
-        if (v.resetAt <= now) limits.delete(k);
-        if (limits.size < MAX_LIMIT_KEYS) break;
+    if (map.size >= MAX_LIMIT_KEYS) {
+      for (const [k, v] of map) {
+        if (v.resetAt <= now) map.delete(k);
+        if (map.size < MAX_LIMIT_KEYS) break;
       }
-      if (limits.size >= MAX_LIMIT_KEYS) {
-        limits.delete(limits.keys().next().value);
+      if (map.size >= MAX_LIMIT_KEYS) {
+        map.delete(map.keys().next().value);
       }
     }
-    limits.set(bucket, entry);
+    map.set(bucket, entry);
     return entry.count <= max;
   }
   const timer = setInterval(() => {
     const now = Date.now();
-    for (const [k, v] of limits) {
-      if (v.resetAt <= now) limits.delete(k);
+    for (const map of [authLimits, apiLimits]) {
+      for (const [k, v] of map) {
+        if (v.resetAt <= now) map.delete(k);
+      }
     }
     sweep();
   }, 60000);
@@ -1403,6 +1547,13 @@ function gateway(env, request = fetch, options = {}) {
         body: readFileSync(__dirname + "/public/style.css"),
       },
     ],
+    [
+      "/favicon.svg",
+      {
+        mime: "image/svg+xml",
+        body: readFileSync(__dirname + "/public/favicon.svg"),
+      },
+    ],
   ]);
 
   const frameAncestors = origins.length ? origins.join(" ") : "'none'";
@@ -1411,6 +1562,10 @@ function gateway(env, request = fetch, options = {}) {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains",
+    );
     res.setHeader("Permissions-Policy", permissionsPolicy);
     res.setHeader(
       "Content-Security-Policy",
@@ -1442,12 +1597,19 @@ function gateway(env, request = fetch, options = {}) {
       const auth = ["openid", "challenge", "confirm", "redeem"].includes(
         action,
       );
-      const ip = clientIp(req);
-      check(hitLimit((auth ? "auth:" : "api:") + ip, auth ? 60 : 3000), 429);
+      const ip = normalizeLimitIp(clientIp(req));
+      check(
+        hitLimit(
+          auth ? authLimits : apiLimits,
+          (auth ? "auth:" : "api:") + ip,
+          auth ? 60 : 3000,
+        ),
+        429,
+      );
       if (action === "challenge") {
-        check(hitLimit("challenge:" + ip, 15), 429);
+        check(hitLimit(authLimits, "challenge:" + ip, 15), 429);
       } else if (action === "launch") {
-        check(hitLimit("launch:" + ip, 120), 429);
+        check(hitLimit(apiLimits, "launch:" + ip, 120), 429);
       }
       let raw = "";
       let bytes = 0;
@@ -1477,9 +1639,11 @@ function gateway(env, request = fetch, options = {}) {
           ? '{"error":"auth"}'
           : e.code === "occupied"
             ? '{"error":"occupied"}'
-            : e.code === "challenge_missing"
-              ? '{"error":"challenge_missing"}'
-              : "{}",
+            : e.code === "room_full"
+              ? '{"error":"room_full"}'
+              : e.code === "challenge_missing"
+                ? '{"error":"challenge_missing"}'
+                : "{}",
       );
     }
   });
@@ -1490,7 +1654,6 @@ function gateway(env, request = fetch, options = {}) {
       })();
     for (const p of providers.flatMap((p) => p.slots ?? [p]))
       if (p.listener) {
-        check(p.frameOrigins().every((origin) => origin !== ORIGIN));
         p.listener.on("error", (err) => {
           console.error(
             `Access listener failed on port ${p.port}: ${err.message}`,

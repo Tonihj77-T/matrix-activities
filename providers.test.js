@@ -259,3 +259,92 @@ test("GameNest isolates local IDs, retains validated mappings and requires confi
   ])
     await assert.rejects(start);
 });
+
+test("Scribble.rs clamps custom rounds and drawingTime options safely", async () => {
+  let seenBody = "";
+  const providers = loadProviders(
+    {
+      SCRIBBL_URL: "https://scribbl.example.org",
+      SCRIBBL_UPSTREAM: "http://scribbl.internal",
+    },
+    async (_url, opts) => {
+      seenBody = String(opts.body || "");
+      return new Response("", {
+        status: 302,
+        headers: { location: "/ssrEnterLobby/clamped-room" },
+      });
+    },
+  );
+  const sc = registry(providers).get("scribbl-de").provider;
+  let sess = await sc.createSession({
+    gameId: "scribbl-de",
+    options: { rounds: 99, drawingTime: 5 },
+  });
+  const form = new URLSearchParams(seenBody);
+  assert.equal(form.get("rounds"), "10");
+  assert.equal(form.get("drawing_time"), "30");
+  assert.equal(form.get("public"), "false");
+  await sc.closeSession(sess);
+
+  sess = await sc.createSession({
+    gameId: "scribbl-de",
+    options: { rounds: null, drawingTime: "" },
+  });
+  const nullForm = new URLSearchParams(seenBody);
+  assert.equal(nullForm.get("rounds"), "4");
+  assert.equal(nullForm.get("drawing_time"), "80");
+  await sc.closeSession(sess);
+
+  sess = await sc.createSession({
+    gameId: "scribbl-de",
+    options: { rounds: false, drawingTime: false },
+  });
+  const boolForm = new URLSearchParams(seenBody);
+  assert.equal(boolForm.get("rounds"), "4");
+  assert.equal(boolForm.get("drawing_time"), "80");
+  await sc.closeSession(sess);
+});
+
+test("pool fails over when an earlier slot errors and VTT rejects failed template uploads", async () => {
+  const pool = require("./providers/pool");
+  const p = pool([
+    {
+      slot: "first",
+      version: "1",
+      frameOrigins: () => [],
+      shutdown() {},
+      health: async () => ({ ready: false }),
+      createSession: async () => {
+        throw Object.assign(new Error("down"), { status: 502 });
+      },
+    },
+    {
+      slot: "second",
+      version: "1",
+      frameOrigins: () => [],
+      shutdown() {},
+      health: async () => ({ ready: true }),
+      createSession: async () => ({ externalId: "ok" }),
+    },
+  ]);
+  const created = await p.createSession({ gameId: "vtt-table" });
+  assert.equal(created.externalId, "second:ok");
+
+  const createVtt = require("./providers/vtt");
+  const vtt = createVtt(
+    {
+      url: "https://vtt.example.org",
+      presets: [
+        {
+          id: "vtt-custom",
+          title: { de: "Custom", en: "Custom" },
+          stateTemplate: { deck: [] },
+        },
+      ],
+    },
+    async () => new Response("err", { status: 500 }),
+  );
+  await assert.rejects(() => vtt.createSession({ gameId: "vtt-custom" }), {
+    status: 502,
+  });
+});

@@ -2,6 +2,8 @@
 // Enables plugging any external game platform or bridge into Matrix Activities
 // via a minimal JSON REST API without modifying gateway code.
 
+const { readBoundedJson } = require("./bounded-read");
+
 function normalizeUrl(raw) {
   const parsed = new URL(raw);
   if (parsed.protocol !== "https:" || parsed.username || parsed.password)
@@ -68,11 +70,12 @@ function createHttpProvider(config, request = fetch) {
       signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) {
+      await res.body?.cancel?.().catch(() => null);
       throw Object.assign(new Error("Remote provider HTTP " + res.status), {
         status: 502,
       });
     }
-    return res.json();
+    return readBoundedJson(res);
   }
 
   function verifyLaunchUrl(urlStr) {
